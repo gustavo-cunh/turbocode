@@ -42,9 +42,9 @@ jobs:
           EPM_GITHUB_CLIENT_ID: Ov23liYf5jhBHb51Ddtz
         with:
           tagName: v__VERSION__
-          releaseName: 'EditorProMax v__VERSION__'
+          releaseName: 'TurboCode v__VERSION__'
           releaseBody: |
-            ## EditorProMax v__VERSION__
+            ## TurboCode v__VERSION__
 
             Instaladores oficiais para Windows (NSIS `.exe` e `.msi`) e manifesto de atualização automática (`latest.json`).
 

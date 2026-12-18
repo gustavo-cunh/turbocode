@@ -25,7 +25,7 @@ fn agent() -> &'static ureq::Agent {
             .tls_config(tls)
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
-            .user_agent("EditorProMax")
+            .user_agent("TurboCode")
             .build()
             .into()
     })

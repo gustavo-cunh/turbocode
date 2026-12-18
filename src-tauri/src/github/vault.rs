@@ -20,7 +20,7 @@ fn wide(s: &str) -> Vec<u16> {
 
 fn target(id: u64) -> Vec<u16> {
     // A compilação de desenvolvimento usa outra gaveta, para os testes não tocarem em contas reais.
-    wide(&format!("EditorProMax{}:github:{id}", if cfg!(debug_assertions) { "-dev" } else { "" }))
+    wide(&format!("TurboCode{}:github:{id}", if cfg!(debug_assertions) { "-dev" } else { "" }))
 }
 
 pub fn write(id: u64, t: &Tokens) -> Result<()> {

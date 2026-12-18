@@ -279,8 +279,8 @@ impl Bus {
     fn enqueue(st: &mut State, id: u32) {
         let m = &st.messages[&id];
         let text = format!(
-            "[Mensagem {id} do agente \"{}\" via EditorProMax]\n{}\n\n[Ao terminar, responda com a ferramenta \
-             reply do servidor MCP editorpromax, usando message_id={id}.]",
+            "[Mensagem {id} do agente \"{}\" via TurboCode]\n{}\n\n[Ao terminar, responda com a ferramenta \
+             reply do servidor MCP turbocode, usando message_id={id}.]",
             m.from.1, m.text
         );
         let (to, d) = (m.to.0.clone(), Delivery { text, chain: m.chain, hops: m.hops });
@@ -299,7 +299,7 @@ impl Bus {
         if allow {
             Self::enqueue(&mut st, id);
         } else if !waiting {
-            let text = format!("[EditorProMax] O usuário recusou a mensagem {id} para \"{to}\". Não tente de novo.");
+            let text = format!("[TurboCode] O usuário recusou a mensagem {id} para \"{to}\". Não tente de novo.");
             st.inbox.entry(from.0).or_default().push_back(Delivery { text, chain, hops });
         }
         drop(st);

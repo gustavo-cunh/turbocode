@@ -89,7 +89,7 @@
     const { id, name } = a
     const sure = await confirm(
       `Registrar no ${name}?`,
-      `Isto adiciona o servidor "editorpromax" à configuração global do ${name}. Fora do app ele não oferece nenhuma ferramenta.`,
+      `Isto adiciona o servidor "turbocode" à configuração global do ${name}. Fora do app ele não oferece nenhuma ferramenta.`,
       'Registrar',
     )
     if (sure && (await ok(api.registerMcp(id)))) registered = true

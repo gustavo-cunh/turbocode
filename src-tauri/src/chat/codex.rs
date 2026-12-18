@@ -279,7 +279,7 @@ impl Codex {
                 };
             }
             _ => {
-                let error = json!({"code": -32601, "message": "não suportado pelo EditorProMax"});
+                let error = json!({"code": -32601, "message": "não suportado pelo TurboCode"});
                 return cx.send(json!({"jsonrpc": "2.0", "id": msg["id"], "error": error}));
             }
         }
@@ -290,7 +290,7 @@ impl Codex {
 
 impl Adapter for Codex {
     fn start(&mut self, cx: &mut Cx) {
-        let info = json!({"name": "editorpromax", "title": "EditorProMax", "version": env!("CARGO_PKG_VERSION")});
+        let info = json!({"name": "turbocode", "title": "TurboCode", "version": env!("CARGO_PKG_VERSION")});
         self.call(cx, "initialize", json!({"clientInfo": info, "capabilities": {}}));
     }
 

@@ -1,8 +1,8 @@
 [package]
-name = "editorpromax"
-version = "0.1.0"
+name = "turbocode"
+version = "0.1.1"
 edition = "2021"
-default-run = "editorpromax"
+default-run = "turbocode"
 
 # A biblioteca cont?m toda a l?gica e n?o usa Tauri; o bin?rio ? s? a camada fina de comandos.
 [lib]
@@ -10,7 +10,7 @@ name = "core_lib"
 path = "src/lib.rs"
 
 [[bin]]
-name = "editorpromax"
+name = "turbocode"
 path = "src/main.rs"
 
 [build-dependencies]

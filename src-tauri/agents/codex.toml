@@ -34,7 +34,7 @@ protocol = "codex"
 args = ["app-server"]
 
 [mcp]
-args = ["-c", "mcp_servers.editorpromax.url={url}", "-c", "mcp_servers.editorpromax.bearer_token_env_var=EPM_BUS_TOKEN"]
+args = ["-c", "mcp_servers.turbocode.url={url}", "-c", "mcp_servers.turbocode.bearer_token_env_var=EPM_BUS_TOKEN"]
 
 [history]
 kind = "sqlite"

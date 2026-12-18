@@ -28,4 +28,4 @@ args = ["--acp"]
 
 [mcp]
 env = { GEMINI_CLI_SYSTEM_DEFAULTS_PATH = "{file}" }
-file = '''{"mcpServers":{"editorpromax":{"httpUrl":"{url}","headers":{"Authorization":"Bearer ${EPM_BUS_TOKEN}"}}}}'''
+file = '''{"mcpServers":{"turbocode":{"httpUrl":"{url}","headers":{"Authorization":"Bearer ${EPM_BUS_TOKEN}"}}}}'''

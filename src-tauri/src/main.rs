@@ -484,7 +484,7 @@ fn main() {
             app_version, check_cli_updates,
         ])
         .build(tauri::generate_context!())
-        .expect("erro ao iniciar o EditorProMax");
+        .expect("erro ao iniciar o TurboCode");
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
             if let Some(core) = app.try_state::<Arc<Core>>() {

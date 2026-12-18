@@ -62,7 +62,7 @@
       <div class="row">
         <div class="grow">
           <div class="kicker">APLICATIVO</div>
-          <strong>EditorProMax <span class="tnum muted">v{app.appVersion}</span></strong>
+          <strong>TurboCode <span class="tnum muted">v{app.appVersion}</span></strong>
         </div>
         {#if app.appUpdateAvailable}
           <span class="pill warn tnum">v{app.appUpdateAvailable} disponível</span>

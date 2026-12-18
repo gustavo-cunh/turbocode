@@ -24,7 +24,7 @@ working = ["esc to (cancel|interrupt)"]
 awaiting = ["Do you want to ", "Requesting permission", "Do you trust"]
 
 [mcp]
-register = ["mcp", "add", "editorpromax", "--", "{exe}", "--mcp-stdio"]
+register = ["mcp", "add", "turbocode", "--", "{exe}", "--mcp-stdio"]
 note = "O Antigravity só lê servidores MCP da configuração dele, então é preciso registrar uma vez."
 
 [history]

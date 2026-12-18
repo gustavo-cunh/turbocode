@@ -28,7 +28,7 @@
           agents && `${agents} ${agents === 1 ? 'agente será encerrado' : 'agentes serão encerrados'}`,
           dirty && `${dirty} ${dirty === 1 ? 'arquivo não salvo será perdido' : 'arquivos não salvos serão perdidos'}`,
         ].filter(Boolean)
-        const ok = await confirm('Fechar o EditorProMax?', `Ao fechar, ${parts.join(' e ')}.`, 'Fechar', true)
+        const ok = await confirm('Fechar o TurboCode?', `Ao fechar, ${parts.join(' e ')}.`, 'Fechar', true)
         if (!ok) return
       }
       await win.destroy()

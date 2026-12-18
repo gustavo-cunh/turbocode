@@ -12,7 +12,7 @@ use crate::github::{coded, parse_slug};
 const BACKUPS: &str = "refs/epm/descartes";
 const KEEP_DAYS: i64 = 30;
 /// Cópias de segurança são internas; não usam a identidade do usuário.
-const INTERNAL: [&str; 4] = ["-c", "user.name=EditorProMax", "-c", "user.email=editorpromax@localhost"];
+const INTERNAL: [&str; 4] = ["-c", "user.name=TurboCode", "-c", "user.email=turbocode@localhost"];
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -449,7 +449,7 @@ pub fn go_back(root: &str, id: &str) -> Result<()> {
 }
 
 /// Regras para o que não deve ir para o GitHub, quando a pasta ainda não tem nenhuma.
-const IGNORE: &str = "# Criado pelo EditorProMax: estes arquivos ficam só no seu computador\r\n\
+const IGNORE: &str = "# Criado pelo TurboCode: estes arquivos ficam só no seu computador\r\n\
 node_modules/\r\ndist/\r\nbuild/\r\ntarget/\r\n__pycache__/\r\n.venv/\r\nvenv/\r\n\
 .env\r\n.env.*\r\n!.env.example\r\n*.pem\r\n*.key\r\n*.pfx\r\n*.log\r\nThumbs.db\r\ndesktop.ini\r\n";
 

@@ -17,7 +17,7 @@ pub const CREDENTIAL_PATH: &str = "/git-credential";
 const MAX_BODY: u64 = 1024 * 1024;
 
 const INSTRUCTIONS: &str = "Permite conversar com os outros agentes de código abertos no mesmo projeto do \
-EditorProMax. Use list_agents para ver quem está disponível, send_to_agent para delegar uma tarefa e \
+TurboCode. Use list_agents para ver quem está disponível, send_to_agent para delegar uma tarefa e \
 wait_for_reply para esperar o resultado. Ao receber uma mensagem de outro agente, faça o que foi pedido e \
 responda com reply.";
 
@@ -91,7 +91,7 @@ fn dispatch(msg: &Value, call: impl Fn(&str, &Value) -> Result<String>) -> Optio
         "initialize" => json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "editorpromax", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": "turbocode", "version": env!("CARGO_PKG_VERSION")},
             "instructions": INSTRUCTIONS,
         }),
         "ping" => json!({}),
@@ -183,7 +183,7 @@ fn call(bus: &Bus, token: &str, name: &str, args: &Value) -> Result<String> {
     }
 }
 
-/// `editorpromax.exe --mcp-stdio`: repassa JSON-RPC do stdin para o servidor do app.
+/// `turbocode.exe --mcp-stdio`: repassa JSON-RPC do stdin para o servidor do app.
 /// Fora do app não há variáveis de ambiente, e o servidor aparece sem ferramentas.
 pub fn stdio_bridge() {
     let target = std::env::var(ENV_URL).ok().zip(std::env::var(ENV_TOKEN).ok());
@@ -212,7 +212,7 @@ fn offline(line: &str) -> String {
     if msg["method"] == "tools/list" && msg.get("id").is_some() {
         return json!({"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": []}}).to_string();
     }
-    dispatch(&msg, |_, _| Err(anyhow!("disponível só dentro do EditorProMax"))).map(|v| v.to_string()).unwrap_or_default()
+    dispatch(&msg, |_, _| Err(anyhow!("disponível só dentro do TurboCode"))).map(|v| v.to_string()).unwrap_or_default()
 }
 
 /// Cliente HTTP mínimo: só fala com o nosso próprio servidor local.
@@ -231,7 +231,7 @@ pub(crate) fn post(url: &str, token: &str, body: &str) -> Result<String> {
     s.read_to_string(&mut out)?;
     let (head, body) = out.split_once("\r\n\r\n").ok_or_else(|| anyhow!("resposta inválida"))?;
     let code = head.split(' ').nth(1).unwrap_or_default();
-    anyhow::ensure!(code.starts_with('2'), "o EditorProMax recusou o pedido ({code})");
+    anyhow::ensure!(code.starts_with('2'), "o TurboCode recusou o pedido ({code})");
     Ok(body.trim().to_string())
 }
 

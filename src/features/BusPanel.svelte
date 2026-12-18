@@ -28,7 +28,7 @@
       <p>{e.text}</p>
     </div>
   {:else}
-    <p class="empty">Nenhuma conversa ainda. Peça a um agente, por exemplo: "use o editorpromax para pedir ao OpenCode que revise este arquivo".</p>
+    <p class="empty">Nenhuma conversa ainda. Peça a um agente, por exemplo: "use o turbocode para pedir ao OpenCode que revise este arquivo".</p>
   {/each}
 </div>
 

@@ -32,7 +32,7 @@ protocol = "acp"
 args = ["acp"]
 
 [mcp]
-env = { OPENCODE_CONFIG_CONTENT = '{"mcp":{"editorpromax":{"type":"remote","url":"{url}","headers":{"Authorization":"Bearer {token}"}}}}' }
+env = { OPENCODE_CONFIG_CONTENT = '{"mcp":{"turbocode":{"type":"remote","url":"{url}","headers":{"Authorization":"Bearer {token}"}}}}' }
 
 # O banco do OpenCode também guarda credenciais, então o app nunca o abre: usa os comandos da CLI.
 [history]

@@ -38,7 +38,7 @@ args = [
 
 [mcp]
 args = ["--mcp-config", "{file}"]
-file = '''{"mcpServers":{"editorpromax":{"type":"http","url":"{url}","headers":{"Authorization":"Bearer ${EPM_BUS_TOKEN}"}}}}'''
+file = '''{"mcpServers":{"turbocode":{"type":"http","url":"{url}","headers":{"Authorization":"Bearer ${EPM_BUS_TOKEN}"}}}}'''
 
 [history]
 kind = "claude-jsonl"

@@ -1,4 +1,4 @@
-# EditorProMax
+# TurboCode
 
 Editor para Windows feito em torno de agentes de código. Cada projeto é uma aba, e em cada aba rodam lado a lado Claude Code, Codex CLI, OpenCode, Antigravity e Gemini CLI, em chat ou em terminal.
 
@@ -37,7 +37,7 @@ npm run check              # tipos do frontend
 cd src-tauri; cargo test   # backend; também regenera src/stores/types.ts
 ```
 
-Os dados ficam em `%APPDATA%\com.editorpromax.app`. Para uma segunda cópia com dados separados, defina `EPM_DATA_DIR` antes de abrir.
+Os dados ficam em `%APPDATA%\com.turbocode.app`. Para uma segunda cópia com dados separados, defina `EPM_DATA_DIR` antes de abrir.
 
 ## Gerar o instalador
 
@@ -47,8 +47,8 @@ npm run tauri build
 
 Saída em `src-tauri\target\release\bundle`:
 
-- `nsis\EditorProMax_<versão>_x64-setup.exe`: instala só para o usuário, sem pedir administrador.
-- `msi\EditorProMax_<versão>_x64_pt-BR.msi`: para distribuição em empresas.
+- `nsis\TurboCode_<versão>_x64-setup.exe`: instala só para o usuário, sem pedir administrador.
+- `msi\TurboCode_<versão>_x64_pt-BR.msi`: para distribuição em empresas.
 
 Os dois baixam o WebView2 se ele faltar. Nenhum é assinado, então o SmartScreen avisa na primeira execução.
 

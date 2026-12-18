@@ -49,7 +49,7 @@ fn fetch_npm_latest(pkg: &str) -> Result<String, String> {
     let config = ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(Duration::from_secs(6)))
-        .user_agent("EditorProMax")
+        .user_agent("TurboCode")
         .build();
     let agent: ureq::Agent = config.into();
     let mut resp = agent

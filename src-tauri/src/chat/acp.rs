@@ -44,10 +44,10 @@ impl Acp {
         let Some((url, token)) = &self.open.mcp else { return json!([]) };
         if self.http_mcp {
             let headers = json!([{"name": "Authorization", "value": format!("Bearer {token}")}]);
-            return json!([{"type": "http", "name": "editorpromax", "url": url, "headers": headers}]);
+            return json!([{"type": "http", "name": "turbocode", "url": url, "headers": headers}]);
         }
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-        json!([{"name": "editorpromax", "command": exe, "args": ["--mcp-stdio"], "env": [
+        json!([{"name": "turbocode", "command": exe, "args": ["--mcp-stdio"], "env": [
             {"name": crate::bus::mcp::ENV_URL, "value": url}, {"name": crate::bus::mcp::ENV_TOKEN, "value": token}]}])
     }
 
@@ -245,7 +245,7 @@ fn fill_tool(t: &mut ToolCall, u: &Value) {
 
 impl Adapter for Acp {
     fn start(&mut self, cx: &mut Cx) {
-        let info = json!({"name": "editorpromax", "title": "EditorProMax", "version": env!("CARGO_PKG_VERSION")});
+        let info = json!({"name": "turbocode", "title": "TurboCode", "version": env!("CARGO_PKG_VERSION")});
         let caps = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
         self.call(cx, "initialize", json!({"protocolVersion": 1, "clientCapabilities": caps, "clientInfo": info}));
     }
@@ -284,7 +284,7 @@ impl Adapter for Acp {
                 cx.ask(Approval { id: key, title, detail: tool.title, diffs: tool.diffs, options, questions: vec![] });
             }
             _ if !msg["id"].is_null() => {
-                let error = json!({"code": -32601, "message": "não suportado pelo EditorProMax"});
+                let error = json!({"code": -32601, "message": "não suportado pelo TurboCode"});
                 cx.send(json!({"jsonrpc": "2.0", "id": msg["id"], "error": error}));
             }
             _ => {}

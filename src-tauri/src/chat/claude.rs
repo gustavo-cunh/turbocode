@@ -210,7 +210,7 @@ impl Adapter for Claude {
                     self.on_permission(cx, id, req);
                 } else {
                     cx.send(json!({"type": "control_response", "response":
-                        {"subtype": "error", "request_id": id, "error": "não suportado pelo EditorProMax"}}));
+                        {"subtype": "error", "request_id": id, "error": "não suportado pelo TurboCode"}}));
                 }
             }
             "control_cancel_request" => {

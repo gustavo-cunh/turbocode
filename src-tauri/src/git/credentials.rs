@@ -38,7 +38,7 @@ pub fn env(server: &str, ticket: &str) -> Vec<(String, String)> {
     out
 }
 
-/// `editorpromax.exe --git-credential get`, chamado pelo git.
+/// `turbocode.exe --git-credential get`, chamado pelo git.
 pub fn helper(action: &str) {
     let mut ask = String::new();
     let _ = std::io::stdin().read_to_string(&mut ask);

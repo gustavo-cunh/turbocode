@@ -221,7 +221,7 @@ impl bus::Host for Hub {
 impl Core {
     pub fn start(data_dir: PathBuf, ui: Arc<dyn Ui>) -> Result<Arc<Core>> {
         std::fs::create_dir_all(data_dir.join("agents"))?;
-        let db = Db::open(&data_dir.join("editorpromax.db")).context("não foi possível abrir o banco")?;
+        let db = Db::open(&data_dir.join("turbocode.db")).context("não foi possível abrir o banco")?;
         let hub = Arc::new(Hub { ui, core: OnceLock::new() });
         let bus = Bus::new(db.setting("bus.alwaysConfirm")?.as_deref() == Some("1"));
         let weak = Arc::downgrade(&hub);
