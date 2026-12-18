@@ -381,7 +381,10 @@ mod tests {
         };
         assert!(rpc("errado", "ping", json!({})).unwrap_err().to_string().contains("401"));
         assert_eq!(rpc(&a, "initialize", json!({"protocolVersion": "2025-03-26"})).unwrap()["result"]["protocolVersion"], "2025-03-26");
-        assert_eq!(rpc(&a, "tools/list", json!({})).unwrap()["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(
+            rpc(&a, "tools/list", json!({})).unwrap()["result"]["tools"].as_array().unwrap().len(),
+            tools().as_array().unwrap().len()
+        );
         let r = rpc(&a, "tools/call", json!({"name": "send_to_agent", "arguments": {"agent": "B", "message": "ação"}})).unwrap();
         assert_eq!(r["result"]["isError"], false);
         let r = rpc(&b, "tools/call", json!({"name": "check_inbox", "arguments": {}})).unwrap();
