@@ -117,6 +117,25 @@ pub fn list_dir(root: &str, rel: &str) -> Result<Vec<FileEntry>> {
     Ok(out)
 }
 
+/// Lista todos os arquivos do projeto (respeitando .gitignore) para Quick Open (Ctrl+P).
+pub fn list_all_files(root: &str) -> Result<Vec<String>> {
+    let base = Path::new(root);
+    let mut out = Vec::new();
+    for entry in WalkBuilder::new(base).hidden(false).filter_entry(|e| e.file_name() != ".git").build().flatten() {
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        if let Ok(rel) = entry.path().strip_prefix(base) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+            if out.len() >= 4000 {
+                break;
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 pub fn read_file(root: &str, rel: &str) -> Result<FileContent> {
     let p = resolve(root, rel)?;
     let size = p.metadata().with_context(|| format!("arquivo não encontrado: {rel}"))?.len();

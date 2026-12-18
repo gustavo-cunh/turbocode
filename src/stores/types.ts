@@ -414,7 +414,7 @@ status: string, output: string, diffs: Array<FileDiff>, };
 /**
  * O que o backend avisa por conta própria.
  */
-export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, };
+export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, } | { "type": "sessionCreated", session: SessionInfo, } | { "type": "uiAction", workspaceId: string, action: string, payload: string, };
 
 export type Version = { id: string, author: string, at: number, title: string, description: string, sent: boolean, };
 
@@ -439,3 +439,9 @@ export type UsageSummary = { totalInput: number, totalOutput: number, totalCostU
 export type ProcessInfo = { pid: number, name: string, port: number | null, command: string, workspaceId: string | null, memoryMb: number, };
 
 export type CliUpdate = { agentId: string, name: string, current: string | null, latest: string | null, hasUpdate: boolean, updateCommand: string | null, error: string | null, };
+
+export type MemoryEntry = { id: string, workspaceId: string | null, key: string, tags: string, content: string, author: string, updatedAt: number, };
+
+export type SkillItem = { id: string, name: string, category: string, description: string, instructions: string, enabled: boolean, builtin: boolean, installedAt: number, };
+
+export type RemoteStatus = { running: boolean, port: number, token: string, url: string, lanUrl: string | null, };

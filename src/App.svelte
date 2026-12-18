@@ -6,9 +6,12 @@
   import { confirm } from './stores/ui.svelte'
   import TabBar from './ui/TabBar.svelte'
   import Overlays from './ui/Overlays.svelte'
+  import CommandPalette from './ui/CommandPalette.svelte'
   import Workspace from './features/Workspace.svelte'
   import AgentDialog from './features/AgentDialog.svelte'
   import UpdatesDialog from './features/UpdatesDialog.svelte'
+  import SettingsDialog from './features/SettingsDialog.svelte'
+  import RemoteDialog from './features/RemoteDialog.svelte'
   import Home from './features/github/Home.svelte'
   import Dialogs from './features/github/Dialogs.svelte'
   import { gh } from './stores/github.svelte'
@@ -61,6 +64,9 @@
       const t = app.projects[Number(e.key) - 1]
       if (t) void app.activate(t.ws.id)
     } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyN') app.home = true
+    else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyP' && !inTerminal(e)) app.palette = 'files'
+    else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyK' && !inTerminal(e)) app.palette = 'commands'
+    else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key === ',' && !inTerminal(e)) app.settingsDialog = true
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyW' && p) void app.closeProject(p)
     else if (e.ctrlKey && (e.code === 'Backquote' || e.key === "'") && p) void p.toggleTerminal()
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyA' && p) p.aiDock.open = !p.aiDock.open
@@ -92,6 +98,9 @@
 </div>
 <AgentDialog />
 <UpdatesDialog />
+<SettingsDialog />
+<RemoteDialog />
+<CommandPalette />
 <Dialogs />
 <Overlays />
 

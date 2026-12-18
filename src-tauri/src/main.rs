@@ -4,7 +4,7 @@
 use core_lib::agents::{AgentCatalog, Detection, ShellInfo};
 use core_lib::bus::BusEntry;
 use core_lib::chat::model::{Answer, ChatState};
-use core_lib::db::{ProfileLimit, PromptItem, UsageSummary};
+use core_lib::db::{MemoryEntry, ProfileLimit, PromptItem, SkillItem, UsageSummary};
 use core_lib::git::lines::{self, Conflicts, Lines};
 use core_lib::git::versions::{self, Backup, Change, ChangeRef, Kept, Message, Version};
 use core_lib::git::{self, GitBranches, GitDiff, GitStatus};
@@ -14,6 +14,7 @@ use core_lib::github::{self, GhAccount};
 use core_lib::processes::{self, ProcessInfo};
 use core_lib::profiles::{self, Profile};
 use core_lib::projects::{self, CloneRequest, GhState, ProjectState, PullsView};
+use core_lib::remote::RemoteStatus;
 use core_lib::updates::{self, CliUpdate};
 use core_lib::workspace::history::{Conversation, HistoryMessage};
 use core_lib::workspace::{self, FileContent, FileEntry, SearchHit, Workspace};
@@ -290,6 +291,7 @@ macro_rules! in_workspace {
 
 in_workspace! {
     list_dir(path: String) -> Vec<FileEntry> = |root| workspace::list_dir(root, &path);
+    list_all_files() -> Vec<String> = |root| workspace::list_all_files(root);
     read_file(path: String) -> FileContent = |root| workspace::read_file(root, &path);
     write_file(path: String, text: String, expected: Option<i64>) -> i64 = |root| workspace::write_file(root, &path, &text, expected);
     stat_files(paths: Vec<String>) -> Vec<i64> = |root| Ok(workspace::stat(root, &paths));
@@ -429,6 +431,53 @@ async fn check_cli_updates(app: App<'_>) -> Res<Vec<CliUpdate>> {
     .await
 }
 
+// --- memória compartilhada, skills e controle remoto ---
+
+#[tauri::command]
+fn list_memory(app: App, workspace_id: Option<String>, query: Option<String>) -> Res<Vec<MemoryEntry>> {
+    app.db.list_memory(workspace_id.as_deref(), query.as_deref()).map_err(e)
+}
+
+#[tauri::command]
+fn save_memory(app: App, entry: MemoryEntry) -> Res<()> {
+    app.db.save_memory(&entry).map_err(e)
+}
+
+#[tauri::command]
+fn delete_memory(app: App, id: String) -> Res<()> {
+    app.db.delete_memory(&id).map_err(e)
+}
+
+#[tauri::command]
+fn list_skills(app: App) -> Res<Vec<SkillItem>> {
+    app.db.list_skills().map_err(e)
+}
+
+#[tauri::command]
+fn save_skill(app: App, skill: SkillItem) -> Res<()> {
+    app.db.save_skill(&skill).map_err(e)
+}
+
+#[tauri::command]
+fn delete_skill(app: App, id: String) -> Res<()> {
+    app.db.delete_skill(&id).map_err(e)
+}
+
+#[tauri::command]
+fn remote_status(app: App) -> RemoteStatus {
+    app.remote.status()
+}
+
+#[tauri::command]
+fn remote_start(app: App, port: u16, lan: bool) -> Res<RemoteStatus> {
+    app.remote.start(app.inner().clone(), port, lan).map_err(e)
+}
+
+#[tauri::command]
+fn remote_stop(app: App) {
+    app.remote.stop()
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--git-credential") {
@@ -468,7 +517,7 @@ fn main() {
             remove_session, attach_session, detach_session, session_input, resize_session,
             set_chat, chat_state, chat_prompt, chat_unqueue, chat_interrupt, chat_answer, chat_option,
             bus_log, resolve_confirm, history, conversation,
-            list_dir, read_file, write_file, stat_files, create_entry, rename_entry, recycle_entry, search_files,
+            list_dir, list_all_files, read_file, write_file, stat_files, create_entry, rename_entry, recycle_entry, search_files,
             git_status, git_init, git_stage, git_unstage, git_discard, git_commit, git_diff, git_branches,
             git_switch,
             save_version, undo_version, discard_changes, discard_backups, restore_backup, keep_changes, kept_changes,
@@ -482,6 +531,9 @@ fn main() {
             list_prompts, save_prompt, delete_prompt,
             list_processes, kill_process,
             app_version, check_cli_updates,
+            list_memory, save_memory, delete_memory,
+            list_skills, save_skill, delete_skill,
+            remote_status, remote_start, remote_stop,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o TurboCode");

@@ -11,10 +11,11 @@ pub mod processes;
 pub mod profiles;
 pub mod projects;
 pub mod pty;
+pub mod remote;
 pub mod updates;
 pub mod workspace;
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -52,6 +53,8 @@ pub enum UiEvent {
         rev: u64,
         patch: ChatPatch,
     },
+    SessionCreated { session: SessionInfo },
+    UiAction { workspace_id: String, action: String, payload: String },
 }
 
 pub trait Ui: Send + Sync + 'static {
@@ -100,6 +103,7 @@ pub struct Core {
     pub data_dir: PathBuf,
     pub auth: github::auth::Auth,
     pub clones: git::clone::Clones,
+    pub remote: remote::RemoteServer,
     tickets: projects::Tickets,
     catalog: RwLock<AgentCatalog>,
     mcp_url: String,
@@ -216,6 +220,200 @@ impl bus::Host for Hub {
     fn confirm(&self, request: BusConfirm) {
         self.ui.emit(UiEvent::BusConfirm { request });
     }
+
+    fn available_agents(&self) -> Vec<(String, String)> {
+        let Some(core) = self.core() else { return vec![] };
+        let list = core
+            .catalog
+            .read()
+            .unwrap()
+            .agents
+            .iter()
+            .filter(|a| agents::find(&a.command).is_some())
+            .map(|a| (a.id.clone(), a.name.clone()))
+            .collect();
+        list
+    }
+
+    fn spawn_agent(&self, workspace_id: &str, agent_id: &str, title: Option<String>) -> Result<String> {
+        let core = self.core().ok_or_else(|| anyhow!("app encerrando"))?;
+        let info = core.create_session(NewSession {
+            workspace_id: workspace_id.into(),
+            agent_id: agent_id.into(),
+            profile_id: None,
+            shell: None,
+            native_id: None,
+            title,
+            chat: None,
+        })?;
+        core.start_session(&info.record.id, StartMode::New, 120, 30)?;
+        let fresh = core.info(info.record);
+        let name = fresh.record.title.clone();
+        self.ui.emit(UiEvent::SessionCreated { session: fresh });
+        Ok(name)
+    }
+
+    fn stop_agent(&self, workspace_id: &str, name: &str) -> Result<()> {
+        let core = self.core().ok_or_else(|| anyhow!("app encerrando"))?;
+        let target = core
+            .db
+            .sessions(workspace_id)?
+            .into_iter()
+            .find(|s| s.agent_id != launch::TERMINAL && s.title.eq_ignore_ascii_case(name))
+            .ok_or_else(|| anyhow!("agente \"{name}\" não encontrado neste projeto"))?;
+        core.stop_and_wait(&target.id);
+        Ok(())
+    }
+
+    fn ade_tool(&self, workspace_id: &str, sender: &str, name: &str, args: &serde_json::Value) -> Result<String> {
+        let core = self.core().ok_or_else(|| anyhow!("app encerrando"))?;
+        let s = |k: &str| args[k].as_str().unwrap_or_default();
+        match name {
+            "memory_set" => {
+                let key = s("key").trim();
+                let content = s("content");
+                ensure!(!key.is_empty() && !content.is_empty(), "key e content são obrigatórios");
+                let global = args["global"].as_bool().unwrap_or(false);
+                let ws_scope = if global { None } else { Some(workspace_id.to_string()) };
+                let existing = core.db.get_memory_by_key(ws_scope.as_deref(), key)?;
+                let entry = db::MemoryEntry {
+                    id: existing.map_or_else(|| uuid::Uuid::new_v4().to_string(), |e| e.id),
+                    workspace_id: ws_scope,
+                    key: key.into(),
+                    tags: s("tags").into(),
+                    content: content.into(),
+                    author: sender.into(),
+                    updated_at: now_ms(),
+                };
+                core.db.save_memory(&entry)?;
+                Ok(format!("Memória \"{key}\" salva."))
+            }
+            "memory_get" => {
+                let key = s("key").trim();
+                match core.db.get_memory_by_key(Some(workspace_id), key)? {
+                    Some(m) => Ok(serde_json::to_string_pretty(&m)?),
+                    None => Ok(format!("Nenhuma memória encontrada para \"{key}\".")),
+                }
+            }
+            "memory_search" => {
+                let list = core.db.list_memory(Some(workspace_id), Some(s("query")))?;
+                Ok(serde_json::to_string_pretty(&list)?)
+            }
+            "memory_list" => {
+                let list = core.db.list_memory(Some(workspace_id), None)?;
+                let brief: Vec<_> = list
+                    .into_iter()
+                    .map(|m| serde_json::json!({"id": m.id, "key": m.key, "tags": m.tags, "author": m.author, "global": m.workspace_id.is_none()}))
+                    .collect();
+                Ok(serde_json::to_string_pretty(&brief)?)
+            }
+            "memory_delete" => {
+                let key = s("key").trim();
+                if let Some(m) = core.db.get_memory_by_key(Some(workspace_id), key)? {
+                    core.db.delete_memory(&m.id)?;
+                    Ok(format!("Memória \"{key}\" removida."))
+                } else {
+                    core.db.delete_memory(key)?;
+                    Ok("Removido.".into())
+                }
+            }
+            "workspace_info" => {
+                let ws = core.db.workspace(workspace_id)?.ok_or_else(|| anyhow!("projeto não encontrado"))?;
+                let peers = self.peers(workspace_id);
+                Ok(serde_json::to_string_pretty(&serde_json::json!({
+                    "id": ws.id, "name": ws.name, "path": ws.path, "agents": peers
+                }))?)
+            }
+            "list_files" => {
+                let root = core.root(workspace_id)?;
+                let mut files = workspace::list_all_files(&root)?;
+                let f = s("filter").trim().to_lowercase();
+                if !f.is_empty() {
+                    files.retain(|p| p.to_lowercase().contains(&f));
+                }
+                files.truncate(200);
+                Ok(files.join("\n"))
+            }
+            "read_file" => {
+                let root = core.root(workspace_id)?;
+                let f = workspace::read_file(&root, s("path"))?;
+                Ok(f.text)
+            }
+            "write_file" => {
+                let root = core.root(workspace_id)?;
+                workspace::write_file(&root, s("path"), s("content"), None)?;
+                Ok(format!("Arquivo {} salvo.", s("path")))
+            }
+            "search_code" => {
+                let root = core.root(workspace_id)?;
+                let hits = workspace::search(&root, s("query"), args["regex"].as_bool().unwrap_or(false), false)?;
+                Ok(serde_json::to_string_pretty(&hits.into_iter().take(60).collect::<Vec<_>>())?)
+            }
+            "git_status" => {
+                let root = core.root(workspace_id)?;
+                Ok(serde_json::to_string_pretty(&git::status(&root)?)?)
+            }
+            "git_diff" => {
+                let root = core.root(workspace_id)?;
+                let d = git::diff(&root, s("path"), None, false)?;
+                Ok(serde_json::to_string_pretty(&d)?)
+            }
+            "git_branches" => {
+                let root = core.root(workspace_id)?;
+                Ok(serde_json::to_string_pretty(&git::branches(&root)?)?)
+            }
+            "list_processes" => {
+                let ws: Vec<(String, String)> = core.db.workspaces()?.into_iter().map(|w| (w.id, w.path)).collect();
+                let list = processes::list_processes(&ws, Some(workspace_id))?;
+                Ok(serde_json::to_string_pretty(&list)?)
+            }
+            "kill_process" => {
+                let pid = args["pid"].as_u64().ok_or_else(|| anyhow!("falta pid"))? as u32;
+                processes::kill_process(pid)?;
+                Ok(format!("Processo {pid} encerrado."))
+            }
+            "list_skills" => {
+                let list: Vec<_> = core
+                    .db
+                    .list_skills()?
+                    .into_iter()
+                    .filter(|sk| sk.enabled)
+                    .map(|sk| serde_json::json!({"id": sk.id, "name": sk.name, "category": sk.category, "description": sk.description}))
+                    .collect();
+                Ok(serde_json::to_string_pretty(&list)?)
+            }
+            "get_skill" => {
+                let q = s("name").trim();
+                let found = core
+                    .db
+                    .list_skills()?
+                    .into_iter()
+                    .find(|sk| sk.id.eq_ignore_ascii_case(q) || sk.name.eq_ignore_ascii_case(q));
+                match found {
+                    Some(sk) => Ok(format!("# {}\n\n{}", sk.name, sk.instructions)),
+                    None => Ok(format!("Skill \"{q}\" não encontrada.")),
+                }
+            }
+            "list_prompts" => {
+                let list = core.db.list_prompts(Some(workspace_id))?;
+                Ok(serde_json::to_string_pretty(&list)?)
+            }
+            "open_file_in_editor" => {
+                let payload = serde_json::json!({"path": s("path"), "line": args["line"].as_u64()}).to_string();
+                self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openFile".into(), payload });
+                Ok(format!("Arquivo {} aberto no editor.", s("path")))
+            }
+            "open_preview" => {
+                self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: s("url").into() });
+                Ok(format!("Preview aberto em {}.", s("url")))
+            }
+            "notify_user" => {
+                self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "notify".into(), payload: s("message").into() });
+                Ok("Notificação enviada.".into())
+            }
+            other => bail!("ferramenta desconhecida: {other}"),
+        }
+    }
 }
 
 impl Core {
@@ -236,6 +434,7 @@ impl Core {
             data_dir,
             auth: Default::default(),
             clones: Default::default(),
+            remote: Default::default(),
             tickets: Default::default(),
             mcp_url,
             hub: hub.clone(),
@@ -672,6 +871,7 @@ impl Core {
     }
 
     pub fn shutdown(&self) {
+        self.remote.stop();
         self.ptys.kill_all();
         self.chats.kill_all();
     }

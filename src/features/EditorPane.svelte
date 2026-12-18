@@ -7,6 +7,8 @@
 <script lang="ts">
   import { app, type Doc, type Project } from '../stores/app.svelte'
   import { theme } from '../stores/theme.svelte'
+  import { settings } from '../stores/settings.svelte'
+  import { toast } from '../stores/ui.svelte'
   import Icon from '../ui/Icon.svelte'
   import ConflictView from './github/ConflictView.svelte'
   import DiffView from './DiffView.svelte'
@@ -21,20 +23,72 @@
     let gone = false
     void import('./monaco').then(({ monaco, language, monacoTheme }) => {
       if (gone) return
-      const model = monaco.editor.createModel(d.text, language(d.path))
-      const ed = monaco.editor.create(el, { ...options, model, theme: monacoTheme(theme.dark) })
+      const lang = language(d.path)
+      const model = monaco.editor.createModel(d.text, lang)
+      model.updateOptions({ tabSize: settings.tabSize })
+      const ed = monaco.editor.create(el, {
+        ...options,
+        model,
+        theme: monacoTheme(theme.dark),
+        fontSize: settings.fontSize,
+        wordWrap: settings.wordWrap,
+        minimap: { enabled: settings.minimap },
+        lineNumbers: settings.lineNumbers,
+        fontLigatures: settings.fontLigatures,
+      })
       const key = `${p.ws.id}:${d.key}`
       const view = views.get(key)
       if (view) ed.restoreViewState(view)
       let loading = false
+      let autoSaveTimer: ReturnType<typeof setTimeout> | undefined
       model.onDidChangeContent(() => {
-        if (!loading) d.text = model.getValue()
+        if (loading) return
+        d.text = model.getValue()
+        if (settings.autoSave) {
+          clearTimeout(autoSaveTimer)
+          autoSaveTimer = setTimeout(() => {
+            if (d.text !== d.saved && !d.conflict) void p.save(d)
+          }, 900)
+        }
       })
+      const syncCursor = () => {
+        const pos = ed.getPosition()
+        if (pos) settings.cursor = { line: pos.lineNumber, col: pos.column, lang }
+      }
+      syncCursor()
+      ed.onDidChangeCursorPosition(syncCursor)
       ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void p.save(d))
       ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyW, () => void p.closeDoc(d.key))
+      ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyL, () => {
+        const sel = ed.getSelection()
+        const start = sel?.startLineNumber ?? ed.getPosition()?.lineNumber ?? 1
+        const end = sel?.endLineNumber ?? start
+        const raw = sel && !sel.isEmpty() ? model.getValueInRange(sel) : model.getLineContent(start)
+        const snippet = `Contexto de \`${d.path}:${start}${end !== start ? `-${end}` : ''}\`:\n\`\`\`${lang}\n${raw}\n\`\`\``
+        void p.sendPromptToActive(snippet).then((ok) => {
+          if (ok) {
+            p.aiDock.open = true
+            toast(`Trecho de ${d.path} enviado à IA ativa.`)
+          } else {
+            void navigator.clipboard.writeText(snippet)
+            p.aiDock.open = true
+            toast('Nenhuma IA rodando — trecho copiado para a área de transferência.')
+          }
+        })
+      })
       const off = $effect.root(() => {
         $effect(() => {
           monaco.editor.setTheme(monacoTheme(theme.dark))
+        })
+        $effect(() => {
+          ed.updateOptions({
+            fontSize: settings.fontSize,
+            wordWrap: settings.wordWrap,
+            minimap: { enabled: settings.minimap },
+            lineNumbers: settings.lineNumbers,
+            fontLigatures: settings.fontLigatures,
+          })
+          model.updateOptions({ tabSize: settings.tabSize })
         })
         // Recarregado do disco.
         $effect(() => {
@@ -53,6 +107,7 @@
       })
       ed.focus()
       stop = () => {
+        clearTimeout(autoSaveTimer)
         views.set(key, ed.saveViewState())
         d.reveal = undefined
         off()

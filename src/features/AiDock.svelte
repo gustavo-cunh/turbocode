@@ -5,6 +5,7 @@
   import Icon from '../ui/Icon.svelte'
   import StatusDot from '../ui/StatusDot.svelte'
   import AgentsPanel from './AgentsPanel.svelte'
+  import OrchestratorView from './OrchestratorView.svelte'
   import ChatView from './ChatView.svelte'
   import TerminalView from './TerminalView.svelte'
 
@@ -14,7 +15,8 @@
   const active = $derived(sessions.find((s) => s.id === p.aiDock.sessionId) ?? sessions.at(-1))
   const activeAgent = $derived(active ? app.agent(active.agentId) : undefined)
   const activeProfile = $derived(active ? app.profile(active.profileId) : undefined)
-  const showList = $derived(p.aiDock.mode === 'list' || !active)
+  const showOrch = $derived(p.aiDock.mode === 'orchestrator')
+  const showList = $derived(p.aiDock.mode === 'list' || (!showOrch && !active))
 
   function newAgentMenu(e: MouseEvent) {
     const installed = app.agents.filter((a) => app.detected[a.id]?.path)
@@ -46,7 +48,7 @@
     <div class="tabs grow" role="tablist" aria-label="Sessões de IA">
       {#each sessions as s (s.id)}
         {@const a = app.agent(s.agentId)}
-        {@const isOn = !showList && active?.id === s.id}
+        {@const isOn = !showList && !showOrch && active?.id === s.id}
         <div class="tab" class:on={isOn} role="presentation" onauxclick={(e) => e.button === 1 && p.remove(s.id)}>
           <button role="tab" aria-selected={isOn} class="tbtn" title="{s.title} ({a?.name ?? s.agentId})"
             onclick={() => selectSession(s.id)}>
@@ -65,6 +67,10 @@
     <button class="ib" aria-label="Nova sessão de IA" title="Nova sessão de IA" onclick={newAgentMenu}>
       <Icon name="plus" size={15} />
     </button>
+    <button class="ib" class:on={showOrch} aria-label="Orquestrador Multi-Agente" title="Orquestrador (disparar e gerenciar agentes)"
+      onclick={() => (p.aiDock.mode = showOrch && active ? 'session' : 'orchestrator')}>
+      <Icon name="server" size={14} />
+    </button>
     <button class="ib" class:on={showList} aria-label="Lista de agentes e contas" title="Agentes e contas"
       onclick={() => (p.aiDock.mode = showList && active ? 'session' : 'list')}>
       <Icon name="agents" size={15} />
@@ -75,7 +81,11 @@
     </button>
   </div>
 
-  {#if showList}
+  {#if showOrch}
+    <div class="list-wrap">
+      <OrchestratorView {p} />
+    </div>
+  {:else if showList}
     <div class="list-wrap">
       <AgentsPanel {p} />
     </div>

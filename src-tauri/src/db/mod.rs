@@ -14,6 +14,35 @@ use crate::workspace::{SessionRecord, Workspace};
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "types.ts")]
+pub struct MemoryEntry {
+    pub id: String,
+    pub workspace_id: Option<String>,
+    pub key: String,
+    pub tags: String,
+    pub content: String,
+    pub author: String,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct SkillItem {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub instructions: String,
+    pub enabled: bool,
+    pub builtin: bool,
+    #[ts(type = "number")]
+    pub installed_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
 pub struct PromptItem {
     pub id: String,
     pub workspace_id: Option<String>,
@@ -139,6 +168,26 @@ CREATE TABLE IF NOT EXISTS prompts (
   category TEXT NOT NULL DEFAULT '',
   body TEXT NOT NULL,
   updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_entries (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT,
+  key TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT 'user',
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_ws_key ON memory_entries(workspace_id, key);
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  installed_at INTEGER NOT NULL
 );
 ";
 
@@ -392,6 +441,123 @@ impl Db {
 
     pub fn delete_prompt(&self, id: &str) -> Result<()> {
         self.c().execute("DELETE FROM prompts WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- memória compartilhada persistente ---
+
+    pub fn list_memory(&self, workspace_id: Option<&str>, query: Option<&str>) -> Result<Vec<MemoryEntry>> {
+        let c = self.c();
+        let mut st = match workspace_id {
+            Some(_) => c.prepare(
+                "SELECT id, workspace_id, key, tags, content, author, updated_at FROM memory_entries
+                 WHERE workspace_id IS NULL OR workspace_id = ?1 ORDER BY updated_at DESC",
+            )?,
+            None => c.prepare(
+                "SELECT id, workspace_id, key, tags, content, author, updated_at FROM memory_entries
+                 ORDER BY updated_at DESC",
+            )?,
+        };
+        let map_row = |r: &Row| {
+            Ok(MemoryEntry {
+                id: r.get(0)?,
+                workspace_id: r.get(1)?,
+                key: r.get(2)?,
+                tags: r.get(3)?,
+                content: r.get(4)?,
+                author: r.get(5)?,
+                updated_at: r.get(6)?,
+            })
+        };
+        let mut rows = match workspace_id {
+            Some(ws) => st.query_map([ws], map_row)?.collect::<rusqlite::Result<Vec<_>>>()?,
+            None => st.query_map([], map_row)?.collect::<rusqlite::Result<Vec<_>>>()?,
+        };
+        if let Some(q) = query.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()) {
+            rows.retain(|m| {
+                m.key.to_lowercase().contains(&q)
+                    || m.tags.to_lowercase().contains(&q)
+                    || m.content.to_lowercase().contains(&q)
+                    || m.author.to_lowercase().contains(&q)
+            });
+        }
+        Ok(rows)
+    }
+
+    pub fn get_memory_by_key(&self, workspace_id: Option<&str>, key: &str) -> Result<Option<MemoryEntry>> {
+        let all = self.list_memory(workspace_id, None)?;
+        Ok(all
+            .into_iter()
+            .find(|m| m.key.eq_ignore_ascii_case(key) && m.workspace_id.as_deref() == workspace_id)
+            .or_else(|| {
+                self.list_memory(workspace_id, None)
+                    .ok()?
+                    .into_iter()
+                    .find(|m| m.key.eq_ignore_ascii_case(key))
+            }))
+    }
+
+    pub fn save_memory(&self, m: &MemoryEntry) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO memory_entries (id, workspace_id, key, tags, content, author, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+               workspace_id = excluded.workspace_id,
+               key = excluded.key,
+               tags = excluded.tags,
+               content = excluded.content,
+               author = excluded.author,
+               updated_at = excluded.updated_at",
+            params![m.id, m.workspace_id, m.key, m.tags, m.content, m.author, m.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_memory(&self, id: &str) -> Result<()> {
+        self.c().execute("DELETE FROM memory_entries WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- marketplace de skills ---
+
+    pub fn list_skills(&self) -> Result<Vec<SkillItem>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT id, name, category, description, instructions, enabled, builtin, installed_at
+             FROM skills ORDER BY installed_at DESC, name ASC",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(SkillItem {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                category: r.get(2)?,
+                description: r.get(3)?,
+                instructions: r.get(4)?,
+                enabled: r.get::<_, i64>(5)? != 0,
+                builtin: r.get::<_, i64>(6)? != 0,
+                installed_at: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_skill(&self, s: &SkillItem) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO skills (id, name, category, description, instructions, enabled, builtin, installed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               category = excluded.category,
+               description = excluded.description,
+               instructions = excluded.instructions,
+               enabled = excluded.enabled",
+            params![s.id, s.name, s.category, s.description, s.instructions, s.enabled as i64, s.builtin as i64, s.installed_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_skill(&self, id: &str) -> Result<()> {
+        self.c().execute("DELETE FROM skills WHERE id = ?1", [id])?;
         Ok(())
     }
 

@@ -9,9 +9,12 @@
   import HistoryPanel from './HistoryPanel.svelte'
   import PromptsPanel from './PromptsPanel.svelte'
   import CostsPanel from './CostsPanel.svelte'
+  import MemoryPanel from './MemoryPanel.svelte'
+  import SkillsPanel from './SkillsPanel.svelte'
   import AiDock from './AiDock.svelte'
   import Panes from './Panes.svelte'
   import BottomPanel from './BottomPanel.svelte'
+  import StatusBar from '../ui/StatusBar.svelte'
 
   let { p }: { p: Project } = $props()
 
@@ -21,6 +24,8 @@
     { id: 'git', icon: 'git', label: 'Versões e GitHub (Ctrl+Shift+G)' },
     { id: 'history', icon: 'history', label: 'Histórico de conversas (Ctrl+Shift+H)' },
     { id: 'prompts', icon: 'book', label: 'Prompts e Instruções (Ctrl+Shift+P)' },
+    { id: 'memory', icon: 'brain', label: 'Memória Compartilhada' },
+    { id: 'skills', icon: 'spark', label: 'Marketplace de Skills' },
     { id: 'costs', icon: 'gauge', label: 'Custos e Limites (Ctrl+Shift+C)' },
   ]
 
@@ -77,6 +82,8 @@
     {:else if p.view === 'search'}<SearchPanel {p} />
     {:else if p.view === 'git'}<VersionsPanel {p} />
     {:else if p.view === 'prompts'}<PromptsPanel {p} />
+    {:else if p.view === 'memory'}<MemoryPanel {p} />
+    {:else if p.view === 'skills'}<SkillsPanel {p} />
     {:else if p.view === 'costs'}<CostsPanel {p} />
     {:else}<HistoryPanel {p} />{/if}
   </aside>
@@ -98,6 +105,7 @@
     </aside>
   {/if}
 </div>
+<StatusBar {p} />
 
 <style>
   .ws { flex: 1; display: flex; min-height: 0; }

@@ -62,6 +62,18 @@ pub trait Host: Send + Sync + 'static {
     fn deliver(&self, session_id: &str, text: &str) -> Result<()>;
     fn log(&self, entry: BusEntry);
     fn confirm(&self, request: BusConfirm);
+    fn available_agents(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn spawn_agent(&self, _workspace_id: &str, _agent_id: &str, _title: Option<String>) -> Result<String> {
+        bail!("disparo de agentes não disponível")
+    }
+    fn stop_agent(&self, _workspace_id: &str, _name: &str) -> Result<()> {
+        bail!("parada de agentes não disponível")
+    }
+    fn ade_tool(&self, _workspace_id: &str, _sender: &str, _name: &str, _args: &serde_json::Value) -> Result<String> {
+        bail!("ferramenta ADE não disponível")
+    }
 }
 
 #[derive(Clone)]
@@ -198,6 +210,55 @@ impl Bus {
     pub fn list_agents(&self, token: &str) -> Result<Vec<Peer>> {
         let me = self.caller(token)?;
         Ok(self.host().peers(&me.workspace_id).into_iter().filter(|p| p.session_id != me.session_id).collect())
+    }
+
+    pub fn available_agents(&self, token: &str) -> Result<Vec<(String, String)>> {
+        let _ = self.caller(token)?;
+        Ok(self.host().available_agents())
+    }
+
+    pub fn spawn_agent(&self, token: &str, agent_id: &str, title: Option<String>, task: Option<&str>) -> Result<String> {
+        let me = self.caller(token)?;
+        let peers = self.host().peers(&me.workspace_id);
+        let sender = peers.iter().find(|p| p.session_id == me.session_id).map_or("?".into(), |p| p.name.clone());
+        let spawned = self.host().spawn_agent(&me.workspace_id, agent_id.trim(), title)?;
+        self.entry(&me.workspace_id, "message", &sender, &spawned, &format!("Agente \"{spawned}\" ({agent_id}) disparado."));
+        if let Some(msg) = task.filter(|t| !t.trim().is_empty()) {
+            let sent = self.send(token, &spawned, msg)?;
+            return Ok(format!("Agente \"{spawned}\" iniciado. {sent}"));
+        }
+        Ok(format!("Agente \"{spawned}\" iniciado e pronto para receber tarefas com send_to_agent."))
+    }
+
+    pub fn stop_agent(&self, token: &str, name: &str) -> Result<String> {
+        let me = self.caller(token)?;
+        let peers = self.host().peers(&me.workspace_id);
+        let sender = peers.iter().find(|p| p.session_id == me.session_id).map_or("?".into(), |p| p.name.clone());
+        self.host().stop_agent(&me.workspace_id, name.trim())?;
+        self.entry(&me.workspace_id, "message", &sender, name.trim(), "Agente encerrado.");
+        Ok(format!("Agente \"{}\" encerrado.", name.trim()))
+    }
+
+    pub fn broadcast(&self, token: &str, text: &str) -> Result<String> {
+        let others = self.list_agents(token)?;
+        if others.is_empty() {
+            return Ok("Nenhum outro agente em execução para receber o broadcast.".into());
+        }
+        let mut results = Vec::new();
+        for peer in others {
+            match self.send(token, &peer.name, text) {
+                Ok(r) => results.push(format!("{}: {r}", peer.name)),
+                Err(e) => results.push(format!("{}: erro ({e:#})", peer.name)),
+            }
+        }
+        Ok(results.join("\n"))
+    }
+
+    pub fn call_ade(&self, token: &str, name: &str, args: &serde_json::Value) -> Result<String> {
+        let me = self.caller(token)?;
+        let peers = self.host().peers(&me.workspace_id);
+        let sender = peers.iter().find(|p| p.session_id == me.session_id).map_or("agent".into(), |p| p.name.clone());
+        self.host().ade_tool(&me.workspace_id, &sender, name, args)
     }
 
     pub fn send(&self, token: &str, to: &str, text: &str) -> Result<String> {

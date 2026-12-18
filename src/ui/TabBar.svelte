@@ -53,6 +53,13 @@
     </button>
   </div>
   <div class="drag" data-tauri-drag-region></div>
+  <button class="win remote-btn" class:live-on={app.remoteRunning}
+    aria-label="Acesso Remoto ADE"
+    title={app.remoteRunning ? 'Acesso Remoto ONLINE' : 'Ativar Acesso Remoto ADE'}
+    onclick={() => (app.remoteDialog = true)}>
+    <Icon name="wifi" size={14} />
+    {#if app.remoteRunning}<span class="live-dot"></span>{/if}
+  </button>
   <button class="win upd-btn" class:has-upd={app.updateCount > 0}
     aria-label="Atualizações do app e CLIs"
     title={app.updateCount > 0 ? `${app.updateCount} atualização(ões) disponível(is)` : `Atualizações (v${app.appVersion})`}
@@ -132,6 +139,9 @@
   }
   .win:hover { background: var(--surface-2); color: var(--text); }
   .theme-btn { width: 38px; border-right: 1px solid var(--border); }
+  .remote-btn { width: 38px; position: relative; }
+  .remote-btn.live-on { color: var(--ok); }
+  .live-dot { position: absolute; top: 8px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
   .upd-btn { width: 38px; position: relative; }
   .upd-btn.has-upd { color: var(--blood-400); }
   .upd-badge {

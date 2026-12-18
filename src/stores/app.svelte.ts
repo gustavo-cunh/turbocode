@@ -16,7 +16,7 @@ export const SYSTEM_PROFILE: Omit<Profile, 'agentId'> = {
   id: 'default', name: 'Sistema', color: '#7d8791', dir: null,
 }
 
-export type View = 'agents' | 'files' | 'search' | 'git' | 'history' | 'prompts' | 'costs'
+export type View = 'agents' | 'files' | 'search' | 'git' | 'history' | 'prompts' | 'costs' | 'memory' | 'skills'
 export type Pane = { kind: 'session'; id: string } | { kind: 'editor' } | { kind: 'preview'; url: string }
 export type BottomTab = 'terminal' | 'bus' | 'processes'
 
@@ -45,7 +45,7 @@ interface Saved {
   active?: string | null
   expanded?: string[]
   bottom?: { open: boolean; tab: BottomTab; terminal: string | null }
-  aiDock?: { open: boolean; sessionId: string | null; mode: 'session' | 'list' }
+  aiDock?: { open: boolean; sessionId: string | null; mode: 'session' | 'list' | 'orchestrator' }
 }
 
 /** Estado isolado de uma aba de projeto. Só é preenchido quando a aba é aberta pela primeira vez. */
@@ -68,7 +68,7 @@ export class Project {
   bottom = $state<{ open: boolean; tab: BottomTab; terminal: string | null }>({
     open: false, tab: 'terminal', terminal: null,
   })
-  aiDock = $state<{ open: boolean; sessionId: string | null; mode: 'session' | 'list' }>({
+  aiDock = $state<{ open: boolean; sessionId: string | null; mode: 'session' | 'list' | 'orchestrator' }>({
     open: true, sessionId: null, mode: 'list',
   })
   bus = $state<BusEntry[]>([])
@@ -509,6 +509,10 @@ class App {
   checkingUpdates = $state(false)
   appUpdateAvailable = $state<string | null>(null)
   updatesDialog = $state(false)
+  settingsDialog = $state(false)
+  remoteDialog = $state(false)
+  remoteRunning = $state(false)
+  palette = $state<null | 'files' | 'commands'>(null)
 
   get updateCount() {
     return this.cliUpdates.filter((u) => u.hasUpdate).length + (this.appUpdateAvailable ? 1 : 0)
@@ -600,6 +604,33 @@ class App {
       gh.progress(e.id, e.percent)
     } else if (e.type === 'busLog') {
       this.projects.find((p) => p.ws.id === e.entry.workspaceId)?.bus.push(e.entry)
+    } else if (e.type === 'sessionCreated') {
+      const p = this.projects.find((x) => x.ws.id === e.session.workspaceId)
+      if (p && !p.sessions.some((s) => s.id === e.session.id)) {
+        p.sessions.push(e.session)
+        p.aiDock.open = true
+        if (!p.aiDock.sessionId) {
+          p.aiDock.sessionId = e.session.id
+          p.aiDock.mode = 'session'
+        }
+        toast(`Agente "${e.session.title}" disparado via orquestração.`)
+      }
+    } else if (e.type === 'uiAction') {
+      const p = this.projects.find((x) => x.ws.id === e.workspaceId) ?? this.current
+      if (e.action === 'focusWorkspace' && e.payload) {
+        void this.activate(e.payload)
+      } else if (e.action === 'openPreview' && p) {
+        p.openPreview(e.payload || 'http://localhost:5173')
+      } else if (e.action === 'openFile' && p) {
+        try {
+          const parsed = JSON.parse(e.payload) as { path: string; line?: number }
+          if (parsed.path) void p.openFile(parsed.path, parsed.line ? { line: parsed.line, column: 1 } : undefined)
+        } catch {
+          if (e.payload) void p.openFile(e.payload)
+        }
+      } else if (e.action === 'notify' && e.payload) {
+        toast(e.payload)
+      }
     } else {
       void this.confirmBus(e.request)
     }

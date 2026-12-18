@@ -2,9 +2,9 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
   AgentCatalog, Answer, Backup, BusEntry, Change, ChangeRef, ChatState, CliUpdate, CloneRequest, Conflicts, Conversation, Detection,
-  FileContent, FileEntry, GhAccount, GhState, GitBranches, GitDiff, GitStatus, HistoryMessage, Kept, Lines, LoginCode, Message,
-  NewRepo, NewSession, ProcessInfo, Profile, ProfileLimit, ProjectState, PromptItem, PullRequest, PullsView, Repo, RepoPage,
-  SearchHit, SessionInfo, ShellInfo, StartMode, UsageSummary, Version, Workspace,
+  FileContent, FileEntry, GhAccount, GhState, GitBranches, GitDiff, GitStatus, HistoryMessage, Kept, Lines, LoginCode, MemoryEntry, Message,
+  NewRepo, NewSession, ProcessInfo, Profile, ProfileLimit, ProjectState, PromptItem, PullRequest, PullsView, RemoteStatus, Repo, RepoPage,
+  SearchHit, SessionInfo, ShellInfo, SkillItem, StartMode, UsageSummary, Version, Workspace,
 } from './types'
 
 export const api = {
@@ -82,6 +82,19 @@ export const api = {
 
   appVersion: () => invoke<string>('app_version'),
   checkCliUpdates: () => invoke<CliUpdate[]>('check_cli_updates'),
+
+  listMemory: (workspaceId: string | null, query: string | null = null) =>
+    invoke<MemoryEntry[]>('list_memory', { workspaceId, query }),
+  saveMemory: (entry: MemoryEntry) => invoke<void>('save_memory', { entry }),
+  deleteMemory: (id: string) => invoke<void>('delete_memory', { id }),
+
+  listSkills: () => invoke<SkillItem[]>('list_skills'),
+  saveSkill: (skill: SkillItem) => invoke<void>('save_skill', { skill }),
+  deleteSkill: (id: string) => invoke<void>('delete_skill', { id }),
+
+  remoteStatus: () => invoke<RemoteStatus>('remote_status'),
+  remoteStart: (port: number, lan: boolean) => invoke<RemoteStatus>('remote_start', { port, lan }),
+  remoteStop: () => invoke<void>('remote_stop'),
 }
 
 /** Contas e projetos no GitHub. Os tokens ficam no backend: nada aqui os recebe. */
@@ -104,6 +117,7 @@ export const github = {
 /** Comandos que trabalham na pasta de um projeto. */
 export const project = (workspaceId: string) => ({
   list: (path: string) => invoke<FileEntry[]>('list_dir', { workspaceId, path }),
+  listAllFiles: () => invoke<string[]>('list_all_files', { workspaceId }),
   read: (path: string) => invoke<FileContent>('read_file', { workspaceId, path }),
   write: (path: string, text: string, expected: number | null) =>
     invoke<number>('write_file', { workspaceId, path, text, expected }),
