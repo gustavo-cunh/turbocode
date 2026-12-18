@@ -69,10 +69,11 @@
 </script>
 
 <div class="bar">
-  <span class="kicker tag">PREVIEW</span>
+  <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
   <form class="addr grow" onsubmit={go}>
     <input class="field url" bind:value={input} placeholder="http://localhost:5173" aria-label="Endereço do preview" />
   </form>
+  <span class="live-badge"><span class="ldot live"></span>LIVE</span>
   <button class="ib" title="Recarregar" aria-label="Recarregar preview" onclick={reload}><Icon name="refresh" size={14} /></button>
   <button class="pill auto" class:ok={autoReload} title="Recarregar automaticamente ao alterar arquivos" onclick={() => (autoReload = !autoReload)}>
     {autoReload ? 'Auto ON' : 'Auto OFF'}
@@ -113,7 +114,14 @@
     display: flex; align-items: center; gap: 6px; height: 38px; flex: none;
     padding: 0 8px 0 12px; background: var(--surface-1); border-bottom: 1px solid var(--border);
   }
-  .tag { flex: none; color: var(--blood-400); }
+  .dots { display: inline-flex; gap: 5px; flex: none; margin-right: 2px; }
+  .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); display: block; }
+  .live-badge {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px; flex: none;
+    font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em;
+    color: var(--blood-400); background: var(--blood-900); border: 1px solid color-mix(in srgb, var(--blood-500) 45%, transparent);
+  }
+  .ldot { width: 6px; height: 6px; border-radius: 50%; background: var(--blood-500); box-shadow: var(--glow-red); }
   .addr { display: flex; min-width: 0; }
   .url { height: 26px; padding: 2px 8px; font-family: var(--font-mono); font-size: 12px; }
   .auto { cursor: pointer; flex: none; }

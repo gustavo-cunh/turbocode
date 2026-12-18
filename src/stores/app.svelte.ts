@@ -608,12 +608,16 @@ class App {
       const p = this.projects.find((x) => x.ws.id === e.session.workspaceId)
       if (p && !p.sessions.some((s) => s.id === e.session.id)) {
         p.sessions.push(e.session)
-        p.aiDock.open = true
-        if (!p.aiDock.sessionId) {
-          p.aiDock.sessionId = e.session.id
-          p.aiDock.mode = 'session'
+        if (e.openInGrid) {
+          p.show({ kind: 'session', id: e.session.id }, true)
+        } else {
+          p.aiDock.open = true
+          if (!p.aiDock.sessionId) {
+            p.aiDock.sessionId = e.session.id
+            p.aiDock.mode = 'session'
+          }
         }
-        toast(`Agente "${e.session.title}" disparado via orquestração.`)
+        toast(`Agente "${e.session.title}" disparado em pane visível.`)
       }
     } else if (e.type === 'uiAction') {
       const p = this.projects.find((x) => x.ws.id === e.workspaceId) ?? this.current

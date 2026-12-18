@@ -1,12 +1,29 @@
 <script lang="ts">
   // Barra fixa: conta · projeto · linha de trabalho · situação, e o próximo passo.
   import { untrack } from 'svelte'
-  import type { Project } from '../../stores/app.svelte'
+  import { app, type Project } from '../../stores/app.svelte'
   import { gh } from '../../stores/github.svelte'
   import { mode, situation, tip, w, type Word } from '../../stores/text.svelte'
+  import { openMenu, type MenuItem } from '../../stores/ui.svelte'
   import { lineMenu, next } from './actions'
   import Avatar from './Avatar.svelte'
   import Icon from '../../ui/Icon.svelte'
+
+  function addPaneMenu(e: MouseEvent) {
+    const installed = app.agents.filter((a) => app.detected[a.id]?.path)
+    const items: MenuItem[] = [
+      ...installed.map((a) => ({
+        label: `Agente no Grid: ${a.name}`,
+        color: a.color,
+        run: () => void p.create(a.id, { beside: true }),
+      })),
+      ...(installed.length ? [{ separator: true } as MenuItem] : []),
+      { label: 'Browser / Preview LIVE', run: () => p.openPreview() },
+      { label: 'Squad em Paralelo (Orquestrador)', run: () => { p.aiDock.open = true; p.aiDock.mode = 'orchestrator' } },
+      { label: 'Terminal', run: () => void p.toggleTerminal() },
+    ]
+    openMenu(e, items)
+  }
 
   let { p }: { p: Project } = $props()
   const g = $derived(p.git)
@@ -65,6 +82,10 @@
     <button class="btn main" class:primary={s.due} disabled={!!p.busy} title={tips[s.action] ? tip(tips[s.action]!) : undefined}
       onclick={() => next(p, s.action)}>{p.busy ? 'Um momento…' : s.label}</button>
   {/if}
+  <button class="btn add-pane" title="Adicionar novo pane ao grid (Agente, Browser LIVE, Squad)" onclick={addPaneMenu}>
+    <Icon name="plus" size={13} />
+    <span class="kicker-btn">PANE</span>
+  </button>
   <button class="btn ai-toggle" class:active={p.aiDock.open} title="Mostrar/ocultar painel de IAs à direita (Ctrl+Shift+A)"
     onclick={() => (p.aiDock.open = !p.aiDock.open)}>
     <Icon name="agents" size={14} />
@@ -87,6 +108,9 @@
   .sep { color: var(--text-3); }
   .name { font-size: 13px; font-weight: 600; letter-spacing: -0.015em; flex-shrink: 2; }
   .main { padding: 4px 12px; }
+  .add-pane { padding: 4px 10px; gap: 4px; border-color: color-mix(in srgb, var(--blood-500) 45%, transparent); color: var(--blood-400); }
+  .add-pane:hover { background: var(--blood-900); border-color: var(--blood-500); color: var(--text); }
+  .kicker-btn { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; }
   .ai-toggle { padding: 4px 10px; gap: 5px; }
   .ai-toggle.active {
     background: var(--blood-900);

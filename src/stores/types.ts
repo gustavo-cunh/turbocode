@@ -414,7 +414,7 @@ status: string, output: string, diffs: Array<FileDiff>, };
 /**
  * O que o backend avisa por conta própria.
  */
-export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, } | { "type": "sessionCreated", session: SessionInfo, } | { "type": "uiAction", workspaceId: string, action: string, payload: string, };
+export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, } | { "type": "sessionCreated", session: SessionInfo, openInGrid: boolean, } | { "type": "uiAction", workspaceId: string, action: string, payload: string, };
 
 export type Version = { id: string, author: string, at: number, title: string, description: string, sent: boolean, };
 

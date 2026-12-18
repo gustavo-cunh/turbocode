@@ -207,7 +207,40 @@ fn tools() -> Value {
         tool("get_skill", "Obtém as instruções completas de uma skill instalada pelo id ou nome.", json!({"name": {"type": "string"}}), &["name"], true),
         tool("list_prompts", "Lista os prompts salvos na biblioteca do projeto.", json!({}), &[], true),
         tool("open_file_in_editor", "Abre um arquivo no editor Monaco do TurboCode (opcionalmente numa linha).", json!({"path": {"type": "string"}, "line": {"type": "integer"}}), &["path"], false),
-        tool("open_preview", "Abre uma URL (ex: http://localhost:5173) no Preview Integrado do TurboCode.", json!({"url": {"type": "string"}}), &["url"], false),
+        tool("open_preview", "Abre uma URL (ex: http://localhost:5173) no Preview/Browser Integrado ao lado dos agentes.", json!({"url": {"type": "string"}}), &["url"], false),
+        tool("open_browser", "Abre uma URL no painel de navegador embutido LIVE ao lado dos panes dos agentes.", json!({"url": {"type": "string"}}), &["url"], false),
+        tool(
+            "squad_spawn",
+            "Dispara vários agentes em paralelo em panes visíveis no grid (ex: backend-archit, security-audit, qa).",
+            json!({
+                "workers": {
+                    "type": "array",
+                    "description": "Lista de agentes a disparar em paralelo",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "agent_id": {"type": "string", "description": "claude, codex, gemini, opencode ou antigravity"},
+                            "role": {"type": "string", "description": "Papel exibido no pane (ex: backend-archit, security-audit)"},
+                            "task": {"type": "string", "description": "Tarefa completa para este worker executar"}
+                        },
+                        "required": ["agent_id", "role", "task"]
+                    }
+                }
+            }),
+            &["workers"],
+            false
+        ),
+        tool(
+            "handoff_submit",
+            "Entrega o resultado estruturado de um worker ao Maestro, salva na memória compartilhada e opcionalmente abre a URL de preview no browser.",
+            json!({
+                "summary": {"type": "string", "description": "Resumo objetivo do que foi entregue"},
+                "artifacts": {"type": "string", "description": "Arquivos ou artefatos criados (opcional)"},
+                "preview_url": {"type": "string", "description": "URL do app para abrir automaticamente no Browser Pane LIVE (opcional)"}
+            }),
+            &["summary"],
+            false
+        ),
         tool("notify_user", "Exibe uma notificação discreta na interface do TurboCode.", json!({"message": {"type": "string"}}), &["message"], false),
     ])
 }
@@ -274,6 +307,9 @@ fn call(bus: &Bus, token: &str, name: &str, args: &Value) -> Result<String> {
         | "list_prompts"
         | "open_file_in_editor"
         | "open_preview"
+        | "open_browser"
+        | "squad_spawn"
+        | "handoff_submit"
         | "notify_user" => bus.call_ade(token, name, args),
         other => Err(anyhow!("ferramenta desconhecida: {other}")),
     }

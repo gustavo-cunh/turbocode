@@ -151,7 +151,7 @@ fn handle(core: &Core, token: &str, mut req: Request) {
             let sid = info.record.id.clone();
             let is_chat = info.record.chat;
             core.start_session(&sid, StartMode::New, 120, 30)?;
-            core.emit(UiEvent::SessionCreated { session: info.clone() });
+            core.emit(UiEvent::SessionCreated { session: info.clone(), open_in_grid: true });
             if !prompt.is_empty() {
                 if is_chat {
                     let _ = core.chat_prompt(&sid, &prompt);

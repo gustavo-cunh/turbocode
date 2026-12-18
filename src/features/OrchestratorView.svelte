@@ -14,6 +14,7 @@
   let picked = $state<string[]>([])
   let task = $state('')
   let customTitle = $state('')
+  let openInGrid = $state(true)
   let launching = $state(false)
 
   $effect(() => {
@@ -33,7 +34,7 @@
     let count = 0
     try {
       for (const agentId of picked) {
-        const s = await p.create(agentId, { title: titleBase || undefined })
+        const s = await p.create(agentId, { title: titleBase || undefined, beside: openInGrid })
         if (!s) continue
         count += 1
         if (promptText) {
@@ -86,7 +87,8 @@
     </div>
     <input class="field" bind:value={customTitle} placeholder="Nome da sessão (opcional, ex: Revisor, Backend)" />
     <textarea class="field" rows="3" bind:value={task} placeholder="Tarefa inicial para disparar aos agentes selecionados (opcional)..."></textarea>
-    <div class="row end">
+    <div class="row">
+      <label class="chk grow"><input type="checkbox" bind:checked={openInGrid} /> Abrir em panes visíveis no grid</label>
       <button type="submit" class="btn primary" disabled={launching || !picked.length}>
         <Icon name="play" size={13} />
         {launching ? 'Disparando…' : picked.length > 1 ? `Disparar ${picked.length} agentes` : 'Disparar agente'}
@@ -168,6 +170,8 @@
   .ag-chip:hover { color: var(--text); background: var(--surface-3); }
   .ag-chip.on { background: var(--blood-900); border-color: color-mix(in srgb, var(--blood-500) 65%, transparent); color: var(--text); }
   .sw { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .chk { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
+  .chk input { accent-color: var(--blood-500); }
   .end { justify-content: flex-end; }
   .sec-head { margin-top: 4px; padding: 0 2px; }
   .tiny { padding: 3px 8px; font-size: 11px; }

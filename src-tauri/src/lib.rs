@@ -53,7 +53,7 @@ pub enum UiEvent {
         rev: u64,
         patch: ChatPatch,
     },
-    SessionCreated { session: SessionInfo },
+    SessionCreated { session: SessionInfo, open_in_grid: bool },
     UiAction { workspace_id: String, action: String, payload: String },
 }
 
@@ -249,7 +249,7 @@ impl bus::Host for Hub {
         core.start_session(&info.record.id, StartMode::New, 120, 30)?;
         let fresh = core.info(info.record);
         let name = fresh.record.title.clone();
-        self.ui.emit(UiEvent::SessionCreated { session: fresh });
+        self.ui.emit(UiEvent::SessionCreated { session: fresh, open_in_grid: true });
         Ok(name)
     }
 
@@ -403,9 +403,59 @@ impl bus::Host for Hub {
                 self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openFile".into(), payload });
                 Ok(format!("Arquivo {} aberto no editor.", s("path")))
             }
-            "open_preview" => {
-                self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: s("url").into() });
-                Ok(format!("Preview aberto em {}.", s("url")))
+            "open_preview" | "open_browser" => {
+                let url = s("url");
+                ensure!(!url.is_empty(), "url é obrigatória");
+                self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: url.into() });
+                Ok(format!("Browser/Preview aberto ao vivo em {url}."))
+            }
+            "squad_spawn" => {
+                let workers = args["workers"].as_array().ok_or_else(|| anyhow!("falta array workers"))?;
+                ensure!(!workers.is_empty() && workers.len() <= 8, "envie entre 1 e 8 workers");
+                let mut spawned = Vec::new();
+                for w in workers {
+                    let ag = w["agent_id"].as_str().unwrap_or("claude");
+                    let role = w["role"].as_str().or_else(|| w["title"].as_str()).map(String::from);
+                    let task = w["task"].as_str().unwrap_or_default().trim();
+                    let name = self.spawn_agent(workspace_id, ag, role)?;
+                    if !task.is_empty() {
+                        if let Some(rec) = core.db.sessions(workspace_id)?.into_iter().find(|r| r.title == name) {
+                            let msg = format!("[Tarefa do Maestro {sender}]\n{task}");
+                            if rec.chat {
+                                let _ = core.chat_prompt(&rec.id, &msg);
+                            } else {
+                                let _ = core.input(&rec.id, &format!("{msg}\r"));
+                            }
+                        }
+                    }
+                    spawned.push(name);
+                }
+                Ok(format!("Squad disparado em panes visíveis: {}", spawned.join(", ")))
+            }
+            "handoff_submit" => {
+                let summary = s("summary").trim();
+                ensure!(!summary.is_empty(), "summary é obrigatório");
+                let artifacts = s("artifacts");
+                let preview_url = s("preview_url").trim();
+                let entry = db::MemoryEntry {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    workspace_id: Some(workspace_id.into()),
+                    key: format!("handoff:{sender}"),
+                    tags: "handoff,squad".into(),
+                    content: if artifacts.is_empty() { summary.into() } else { format!("{summary}\n\nArtefatos: {artifacts}") },
+                    author: sender.into(),
+                    updated_at: now_ms(),
+                };
+                core.db.save_memory(&entry)?;
+                if !preview_url.is_empty() {
+                    self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: preview_url.into() });
+                }
+                self.ui.emit(UiEvent::UiAction {
+                    workspace_id: workspace_id.into(),
+                    action: "notify".into(),
+                    payload: format!("Handoff entregue por {sender}."),
+                });
+                Ok(format!("Handoff de {sender} salvo na memória compartilhada{}.", if preview_url.is_empty() { "" } else { " e preview aberto" }))
             }
             "notify_user" => {
                 self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "notify".into(), payload: s("message").into() });

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type Project } from '../stores/app.svelte'
   import { api } from '../stores/api'
+  import { openChats } from '../stores/chat.svelte'
   import { attempt } from '../stores/ui.svelte'
   import Icon from '../ui/Icon.svelte'
   import StatusDot from '../ui/StatusDot.svelte'
@@ -11,6 +12,7 @@
 
   let { p }: { p: Project } = $props()
   const cols = $derived(p.panes.length < 2 ? 1 : p.panes.length <= 4 ? 2 : 3)
+  const fmtTok = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
 </script>
 
 {#if p.panes.length === 0}
@@ -23,8 +25,9 @@
       <p class="muted">Inicie um agente ou abra um arquivo pela barra lateral.</p>
       <div class="row quick">
         {#each app.agents.filter((a) => app.detected[a.id]?.path) as a}
-          <button class="btn" onclick={() => p.create(a.id)}>{a.name}</button>
+          <button class="btn" onclick={() => p.create(a.id, { beside: true })}>{a.name}</button>
         {/each}
+        <button class="btn" onclick={() => p.openPreview()}><Icon name="globe" size={13} /> Browser LIVE</button>
       </div>
     </div>
   </div>
@@ -43,11 +46,14 @@
           {#if s}
             {@const a = app.agent(s.agentId)}
             {@const prof = app.profile(s.profileId)}
+            {@const used = openChats.get(s.id)?.meta.usage.used ?? 0}
             <div class="head">
-              <StatusDot status={s.status} />
-              <span class="ell title">{s.title}</span>
+              <span class="ag-icon" style:color={a?.color}>{a?.icon ?? 'A'}</span>
+              <span class="role-pill ell" style:--c={a?.color ?? 'var(--blood-400)'}>{s.title}</span>
               {#if a && app.multiAccount(a)}<span class="badge ell" style:--c={prof.color}>{prof.name}</span>{/if}
               <span class="grow"></span>
+              {#if used > 0}<span class="tok tnum" title="Tokens no contexto">{fmtTok(used)}</span>{/if}
+              <StatusDot status={s.status} />
               {#if a?.chat}
                 <button class="ib" aria-label={s.chat ? 'Abrir no terminal' : 'Abrir como chat'} title={s.chat ? 'Abrir esta conversa no terminal' : 'Abrir esta conversa como chat'}
                   onclick={() => p.setChat(s, !s.chat)}><Icon name={s.chat ? 'terminal' : 'chat'} size={14} /></button>
@@ -75,6 +81,12 @@
   .grid { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 1px; background: var(--border); }
   .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); position: relative; }
   .pane.focused::after { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--blood-500); z-index: 2; }
-  .head { display: flex; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 6px 0 12px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
-  .title { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+  .head { display: flex; align-items: center; gap: 7px; height: 36px; flex: none; padding: 0 6px 0 10px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+  .ag-icon { font-family: var(--font-mono); font-size: 12px; font-weight: 700; flex: none; }
+  .role-pill {
+    padding: 2px 8px; border-radius: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+    color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c) 38%, transparent); max-width: 170px;
+  }
+  .tok { font-size: 11px; color: var(--ok); font-weight: 600; flex: none; }
 </style>
