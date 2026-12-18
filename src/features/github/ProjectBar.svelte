@@ -7,19 +7,20 @@
   import { openMenu, type MenuItem } from '../../stores/ui.svelte'
   import { lineMenu, next } from './actions'
   import Avatar from './Avatar.svelte'
+  import { poll } from '../../stores/timing'
   import Icon from '../../ui/Icon.svelte'
 
   function addPaneMenu(e: MouseEvent) {
     const installed = app.agents.filter((a) => app.detected[a.id]?.path)
     const items: MenuItem[] = [
       ...installed.map((a) => ({
-        label: `Agente no Grid: ${a.name}`,
+        label: `Agente: ${a.name}`,
         color: a.color,
         run: () => void p.create(a.id, { beside: true }),
       })),
       ...(installed.length ? [{ separator: true } as MenuItem] : []),
-      { label: 'Browser / Preview LIVE', run: () => p.openPreview() },
-      { label: 'Squad em Paralelo (Orquestrador)', run: () => { p.aiDock.open = true; p.aiDock.mode = 'orchestrator' } },
+      { label: 'Navegador integrado', run: () => p.openPreview() },
+      { label: 'Vários agentes de uma vez…', run: () => { p.aiDock.open = true; p.aiDock.mode = 'orchestrator' } },
       { label: 'Terminal', run: () => void p.toggleTerminal() },
     ]
     openMenu(e, items)
@@ -31,14 +32,10 @@
   const account = $derived(gh.accounts.find((a) => a.id === g?.account))
   const tips: Partial<Record<string, Word>> = { save: 'save', update: 'update', send: 'send', check: 'check', publish: 'publish' }
 
-  // Acompanha o que os agentes mudam enquanto a aba está visível; com a janela em segundo plano, mais devagar.
+  // Acompanha o que os agentes mudam enquanto a aba está visível.
   $effect(() => {
     void p.refreshGit()
-    let n = 0
-    const t = setInterval(() => {
-      if (!p.busy && (document.hasFocus() || ++n % 5 === 0)) void p.refreshGit()
-    }, 3000)
-    return () => clearInterval(t)
+    return poll(() => p.busy || p.refreshGit(), 3000)
   })
 
   // Novidades do GitHub, em silêncio: sem internet ou com a sessão vencida, o aviso fica para quando o usuário agir.
@@ -82,9 +79,9 @@
     <button class="btn main" class:primary={s.due} disabled={!!p.busy} title={tips[s.action] ? tip(tips[s.action]!) : undefined}
       onclick={() => next(p, s.action)}>{p.busy ? 'Um momento…' : s.label}</button>
   {/if}
-  <button class="btn add-pane" title="Adicionar novo pane ao grid (Agente, Browser LIVE, Squad)" onclick={addPaneMenu}>
+  <button class="btn add-pane" title="Abrir mais um painel: agente, navegador ou terminal" onclick={addPaneMenu}>
     <Icon name="plus" size={13} />
-    <span class="kicker-btn">PANE</span>
+    <span class="kicker-btn">PAINEL</span>
   </button>
   <button class="btn ai-toggle" class:active={p.aiDock.open} title="Mostrar/ocultar painel de IAs à direita (Ctrl+Shift+A)"
     onclick={() => (p.aiDock.open = !p.aiDock.open)}>

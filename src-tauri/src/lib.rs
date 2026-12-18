@@ -18,14 +18,15 @@ pub mod workspace;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
 
 use agents::{launch, AgentCatalog, AgentDef, ChatDef};
-use bus::{Bus, BusConfirm, BusEntry, Peer};
+use bus::{Bus, BusConfirm, BusEntry, Peer, ToolContext};
 use chat::model::{Answer, ChatItem, ChatPatch, ChatState};
 use chat::{ChatManager, ChatSpec};
 use db::Db;
@@ -105,6 +106,8 @@ pub struct Core {
     pub clones: git::clone::Clones,
     pub remote: remote::RemoteServer,
     tickets: projects::Tickets,
+    /// Data de cada arquivo quando o agente o leu: sessão e caminho -> mtime.
+    seen: Mutex<HashMap<(String, String), i64>>,
     catalog: RwLock<AgentCatalog>,
     mcp_url: String,
     hub: Arc<Hub>,
@@ -155,15 +158,18 @@ impl chat::ChatEvents for Hub {
         let Some(core) = self.core() else { return };
         let Ok(rec) = core.record(id) else { return };
         let profile = rec.profile_id.as_deref().unwrap_or(profiles::SYSTEM);
-        let cost = if delta.cost_usd > 0.0 {
-            delta.cost_usd
-        } else {
-            estimate_cost(&rec.agent_id, delta.input_tokens, delta.output_tokens)
+        let cost = match delta.total_cost_usd {
+            Some(total) => {
+                let conversation = rec.native_id.as_deref().unwrap_or(&rec.id);
+                core.db.cost_since_last(conversation, total).unwrap_or(0.0)
+            }
+            None => estimate_cost(&rec.agent_id, delta.input_tokens, delta.output_tokens),
         };
         let _ = core.db.record_usage(&rec.workspace_id, &rec.id, &rec.agent_id, profile, delta.input_tokens, delta.output_tokens, cost);
     }
 }
 
+/// Para as CLIs que só contam tokens: média por agente, sem saber o modelo. Dá só a ordem de grandeza.
 fn estimate_cost(agent_id: &str, input: u64, output: u64) -> f64 {
     let (in_rate, out_rate) = match agent_id {
         "claude" => (3.0, 15.0),
@@ -235,22 +241,23 @@ impl bus::Host for Hub {
         list
     }
 
-    fn spawn_agent(&self, workspace_id: &str, agent_id: &str, title: Option<String>) -> Result<String> {
+    fn undelivered(&self, id: &str, why: &str) {
+        let Some(rec) = self.core().and_then(|c| c.record(id).ok()) else { return };
+        bus::Host::log(self, BusEntry {
+            id: 0,
+            workspace_id: rec.workspace_id,
+            at: now_ms(),
+            kind: "blocked".into(),
+            from: "TurboCode".into(),
+            to: rec.title,
+            text: format!("A mensagem não foi entregue: {why}"),
+        });
+    }
+
+    fn spawn_agent(&self, workspace_id: &str, agent_id: &str, title: Option<String>) -> Result<Peer> {
         let core = self.core().ok_or_else(|| anyhow!("app encerrando"))?;
-        let info = core.create_session(NewSession {
-            workspace_id: workspace_id.into(),
-            agent_id: agent_id.into(),
-            profile_id: None,
-            shell: None,
-            native_id: None,
-            title,
-            chat: None,
-        })?;
-        core.start_session(&info.record.id, StartMode::New, 120, 30)?;
-        let fresh = core.info(info.record);
-        let name = fresh.record.title.clone();
-        self.ui.emit(UiEvent::SessionCreated { session: fresh, open_in_grid: true });
-        Ok(name)
+        let rec = core.launch_agent(workspace_id, agent_id, title)?.record;
+        Ok(Peer { session_id: rec.id, name: rec.title, agent: rec.agent_id, status: "iniciando".into() })
     }
 
     fn stop_agent(&self, workspace_id: &str, name: &str) -> Result<()> {
@@ -265,7 +272,8 @@ impl bus::Host for Hub {
         Ok(())
     }
 
-    fn ade_tool(&self, workspace_id: &str, sender: &str, name: &str, args: &serde_json::Value) -> Result<String> {
+    fn ade_tool(&self, ctx: &ToolContext, name: &str, args: &serde_json::Value) -> Result<String> {
+        let (workspace_id, sender) = (ctx.workspace_id, ctx.sender);
         let core = self.core().ok_or_else(|| anyhow!("app encerrando"))?;
         let s = |k: &str| args[k].as_str().unwrap_or_default();
         match name {
@@ -275,6 +283,9 @@ impl bus::Host for Hub {
                 ensure!(!key.is_empty() && !content.is_empty(), "key e content são obrigatórios");
                 let global = args["global"].as_bool().unwrap_or(false);
                 let ws_scope = if global { None } else { Some(workspace_id.to_string()) };
+                if global {
+                    (ctx.confirm)(&format!("gravar a memória \"{key}\" para todos os projetos"), content)?;
+                }
                 let existing = core.db.get_memory_by_key(ws_scope.as_deref(), key)?;
                 let entry = db::MemoryEntry {
                     id: existing.map_or_else(|| uuid::Uuid::new_v4().to_string(), |e| e.id),
@@ -290,7 +301,9 @@ impl bus::Host for Hub {
             }
             "memory_get" => {
                 let key = s("key").trim();
-                match core.db.get_memory_by_key(Some(workspace_id), key)? {
+                let mine = core.db.get_memory_by_key(Some(workspace_id), key)?;
+                let found = if mine.is_some() { mine } else { core.db.get_memory_by_key(None, key)? };
+                match found {
                     Some(m) => Ok(serde_json::to_string_pretty(&m)?),
                     None => Ok(format!("Nenhuma memória encontrada para \"{key}\".")),
                 }
@@ -309,13 +322,10 @@ impl bus::Host for Hub {
             }
             "memory_delete" => {
                 let key = s("key").trim();
-                if let Some(m) = core.db.get_memory_by_key(Some(workspace_id), key)? {
-                    core.db.delete_memory(&m.id)?;
-                    Ok(format!("Memória \"{key}\" removida."))
-                } else {
-                    core.db.delete_memory(key)?;
-                    Ok("Removido.".into())
-                }
+                let found = core.db.get_memory_by_key(Some(workspace_id), key)?;
+                let m = found.ok_or_else(|| anyhow!("não há memória \"{key}\" neste projeto; as globais só o usuário remove"))?;
+                core.db.delete_memory(&m.id)?;
+                Ok(format!("Memória \"{key}\" removida."))
             }
             "workspace_info" => {
                 let ws = core.db.workspace(workspace_id)?.ok_or_else(|| anyhow!("projeto não encontrado"))?;
@@ -337,11 +347,25 @@ impl bus::Host for Hub {
             "read_file" => {
                 let root = core.root(workspace_id)?;
                 let f = workspace::read_file(&root, s("path"))?;
+                core.seen.lock().unwrap().insert(seen_key(ctx.session_id, s("path")), f.mtime);
                 Ok(f.text)
             }
             "write_file" => {
                 let root = core.root(workspace_id)?;
-                workspace::write_file(&root, s("path"), s("content"), None)?;
+                let key = seen_key(ctx.session_id, s("path"));
+                let expected = core.seen.lock().unwrap().get(&key).copied();
+                ensure!(
+                    expected.is_some() || !workspace::resolve(&root, s("path"))?.exists(),
+                    "{} já existe: leia com read_file antes de gravar, para não apagar o que está lá",
+                    s("path")
+                );
+                let mtime = workspace::write_file(&root, s("path"), s("content"), expected).map_err(|e| {
+                    match e.to_string().as_str() {
+                        "CONFLITO" => anyhow!("{} mudou desde que você leu; leia de novo e refaça a mudança", s("path")),
+                        _ => e,
+                    }
+                })?;
+                core.seen.lock().unwrap().insert(key, mtime);
                 Ok(format!("Arquivo {} salvo.", s("path")))
             }
             "search_code" => {
@@ -363,14 +387,16 @@ impl bus::Host for Hub {
                 Ok(serde_json::to_string_pretty(&git::branches(&root)?)?)
             }
             "list_processes" => {
-                let ws: Vec<(String, String)> = core.db.workspaces()?.into_iter().map(|w| (w.id, w.path)).collect();
-                let list = processes::list_processes(&ws, Some(workspace_id))?;
+                let list = core.processes(Some(workspace_id))?;
                 Ok(serde_json::to_string_pretty(&list)?)
             }
             "kill_process" => {
-                let pid = args["pid"].as_u64().ok_or_else(|| anyhow!("falta pid"))? as u32;
-                processes::kill_process(pid)?;
-                Ok(format!("Processo {pid} encerrado."))
+                let pid = args["pid"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| anyhow!("falta pid"))?;
+                let target = processes::of_project(&core.project_paths()?, workspace_id, pid)?;
+                let port = target.port.map_or(String::new(), |p| format!(", na porta {p}"));
+                (ctx.confirm)(&format!("encerrar o programa {}{port}", target.name), &target.command)?;
+                processes::kill(&target)?;
+                Ok(format!("{} ({pid}) encerrado.", target.name))
             }
             "list_skills" => {
                 let list: Vec<_> = core
@@ -409,38 +435,17 @@ impl bus::Host for Hub {
                 self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: url.into() });
                 Ok(format!("Browser/Preview aberto ao vivo em {url}."))
             }
-            "squad_spawn" => {
-                let workers = args["workers"].as_array().ok_or_else(|| anyhow!("falta array workers"))?;
-                ensure!(!workers.is_empty() && workers.len() <= 8, "envie entre 1 e 8 workers");
-                let mut spawned = Vec::new();
-                for w in workers {
-                    let ag = w["agent_id"].as_str().unwrap_or("claude");
-                    let role = w["role"].as_str().or_else(|| w["title"].as_str()).map(String::from);
-                    let task = w["task"].as_str().unwrap_or_default().trim();
-                    let name = self.spawn_agent(workspace_id, ag, role)?;
-                    if !task.is_empty() {
-                        if let Some(rec) = core.db.sessions(workspace_id)?.into_iter().find(|r| r.title == name) {
-                            let msg = format!("[Tarefa do Maestro {sender}]\n{task}");
-                            if rec.chat {
-                                let _ = core.chat_prompt(&rec.id, &msg);
-                            } else {
-                                let _ = core.input(&rec.id, &format!("{msg}\r"));
-                            }
-                        }
-                    }
-                    spawned.push(name);
-                }
-                Ok(format!("Squad disparado em panes visíveis: {}", spawned.join(", ")))
-            }
             "handoff_submit" => {
                 let summary = s("summary").trim();
                 ensure!(!summary.is_empty(), "summary é obrigatório");
                 let artifacts = s("artifacts");
                 let preview_url = s("preview_url").trim();
+                let key = format!("handoff:{sender}");
+                let before = core.db.get_memory_by_key(Some(workspace_id), &key)?;
                 let entry = db::MemoryEntry {
-                    id: uuid::Uuid::new_v4().to_string(),
+                    id: before.map_or_else(|| uuid::Uuid::new_v4().to_string(), |e| e.id),
                     workspace_id: Some(workspace_id.into()),
-                    key: format!("handoff:{sender}"),
+                    key,
                     tags: "handoff,squad".into(),
                     content: if artifacts.is_empty() { summary.into() } else { format!("{summary}\n\nArtefatos: {artifacts}") },
                     author: sender.into(),
@@ -453,7 +458,7 @@ impl bus::Host for Hub {
                 self.ui.emit(UiEvent::UiAction {
                     workspace_id: workspace_id.into(),
                     action: "notify".into(),
-                    payload: format!("Handoff entregue por {sender}."),
+                    payload: format!("{sender} entregou o resultado."),
                 });
                 Ok(format!("Handoff de {sender} salvo na memória compartilhada{}.", if preview_url.is_empty() { "" } else { " e preview aberto" }))
             }
@@ -486,6 +491,7 @@ impl Core {
             clones: Default::default(),
             remote: Default::default(),
             tickets: Default::default(),
+            seen: Default::default(),
             mcp_url,
             hub: hub.clone(),
         });
@@ -593,6 +599,50 @@ impl Core {
         self.db.save_session(&s)
     }
 
+    /// Abre um agente a pedido de outro agente ou do controle remoto, e o mostra na tela.
+    pub fn launch_agent(&self, workspace_id: &str, agent_id: &str, title: Option<String>) -> Result<SessionInfo> {
+        let new = NewSession {
+            workspace_id: workspace_id.into(),
+            agent_id: agent_id.into(),
+            profile_id: None,
+            shell: None,
+            native_id: None,
+            title,
+            chat: None,
+        };
+        let record = self.create_session(new)?.record;
+        if let Err(e) = self.start_session(&record.id, StartMode::New, 120, 30) {
+            // Uma sessão que nunca abriu só atrapalharia a lista.
+            let _ = self.remove_session(&record.id);
+            return Err(e);
+        }
+        let info = self.info(record);
+        self.emit(UiEvent::SessionCreated { session: info.clone(), open_in_grid: true });
+        Ok(info)
+    }
+
+    /// Tarefa do usuário para um agente que pode ainda estar abrindo: espera ele poder receber.
+    pub fn user_task(&self, id: &str, text: &str) -> Result<()> {
+        ensure!(!text.trim().is_empty(), "a mensagem está vazia");
+        ensure!(self.is_running(id), "este agente não está em execução");
+        self.bus.queue_user(id, text);
+        Ok(())
+    }
+
+    fn project_paths(&self) -> Result<Vec<(String, String)>> {
+        Ok(self.db.workspaces()?.into_iter().map(|w| (w.id, w.path)).collect())
+    }
+
+    pub fn processes(&self, workspace_id: Option<&str>) -> Result<Vec<processes::ProcessInfo>> {
+        Ok(processes::list_processes(&self.project_paths()?, workspace_id))
+    }
+
+    /// Encerra um programa da lista mostrada ao usuário.
+    pub fn kill_process(&self, pid: u32) -> Result<()> {
+        let found = self.processes(None)?.into_iter().find(|p| p.pid == pid);
+        processes::kill(&found.ok_or_else(|| anyhow!("este programa já terminou"))?)
+    }
+
     fn record(&self, id: &str) -> Result<SessionRecord> {
         self.db.session(id)?.ok_or_else(|| anyhow!("sessão não encontrada"))
     }
@@ -641,6 +691,9 @@ impl Core {
     fn start_chat(&self, rec: SessionRecord, mode: StartMode, cwd: String) -> Result<()> {
         let def = self.require_agent(&rec.agent_id)?;
         let chat = def.chat.clone().ok_or_else(|| anyhow!("{} só funciona no terminal", def.name))?;
+        // No terminal a CLI pergunta sozinha; no chat ela supõe que sim.
+        let trusted = self.db.setting(&format!("trust:{}", cwd.to_lowercase()))?.as_deref() == Some("1");
+        ensure!(trusted, "Você ainda não confirmou que confia nesta pasta. Abra um agente nela pelo TurboCode e confirme.");
         let mut env = vec![];
         let args = self.agent_args(&def, &rec, mode, &cwd, &mut env, Some(&chat))?;
         env.extend(def.env.clone());
@@ -814,6 +867,7 @@ impl Core {
 
     pub fn remove_session(&self, id: &str) -> Result<()> {
         self.stop_and_wait(id);
+        self.seen.lock().unwrap().retain(|(session, _), _| session != id);
         self.chats.forget(id);
         self.db.remove_session(id)
     }
@@ -931,9 +985,63 @@ impl Core {
     }
 }
 
+fn seen_key(session_id: &str, path: &str) -> (String, String) {
+    (session_id.into(), path.replace('\\', "/").trim_start_matches("./").to_lowercase())
+}
+
 /// Só as variáveis listadas em WSLENV atravessam; /p converte C:\ em /mnt/c.
 fn cross_to_wsl(env: &mut Vec<(String, String)>) {
     let path = |v: &str| v.get(1..3) == Some(":\\");
     let list: Vec<String> = env.iter().map(|(k, v)| if path(v) { format!("{k}/p") } else { k.clone() }).collect();
     env.push(("WSLENV".into(), list.join(":")));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Silent;
+    impl Ui for Silent {
+        fn emit(&self, _: UiEvent) {}
+    }
+
+    #[test]
+    fn ferramentas_dos_agentes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::start(dir.path().join("dados"), Arc::new(Silent)).unwrap();
+        for id in ["w1", "w2"] {
+            let path = dir.path().join(id);
+            std::fs::create_dir(&path).unwrap();
+            let path = path.display().to_string();
+            core.db.add_workspace(&workspace::Workspace { id: id.into(), path, name: id.into(), ui_state: "{}".into() }).unwrap();
+        }
+        let (a, b, other) = (core.bus.register("a", "w1"), core.bus.register("b", "w1"), core.bus.register("c", "w2"));
+        let call = |token: &str, name: &str, args: serde_json::Value| core.bus.call_ade(token, name, &args);
+        let file = dir.path().join("w1").join("x.txt");
+
+        // Gravar: novo pode; existente só depois de ler, e se ninguém mexeu nesse meio-tempo.
+        call(&a, "write_file", json!({"path": "x.txt", "content": "1"})).unwrap();
+        call(&a, "write_file", json!({"path": "./X.txt", "content": "2"})).unwrap();
+        assert!(call(&b, "write_file", json!({"path": "x.txt", "content": "b"})).unwrap_err().to_string().contains("leia"));
+        assert_eq!(call(&b, "read_file", json!({"path": "x.txt"})).unwrap(), "2");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&file, "do usuário").unwrap();
+        assert!(call(&b, "write_file", json!({"path": "x.txt", "content": "b"})).unwrap_err().to_string().contains("mudou"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "do usuário");
+        call(&b, "read_file", json!({"path": "x.txt"})).unwrap();
+        call(&b, "write_file", json!({"path": "x.txt", "content": "b"})).unwrap();
+        assert!(call(&a, "write_file", json!({"path": "../fora.txt", "content": "x"})).is_err());
+
+        // Memória: cada projeto com a sua.
+        call(&a, "memory_set", json!({"key": "k", "content": "um"})).unwrap();
+        call(&other, "memory_set", json!({"key": "k", "content": "dois"})).unwrap();
+        assert!(call(&a, "memory_get", json!({"key": "k"})).unwrap().contains("um"));
+        let id = core.db.get_memory_by_key(Some("w2"), "k").unwrap().unwrap().id;
+        assert!(call(&a, "memory_delete", json!({"key": id})).is_err(), "não apaga a de outro projeto pelo id");
+        call(&a, "memory_delete", json!({"key": "k"})).unwrap();
+        assert!(core.db.get_memory_by_key(Some("w2"), "k").unwrap().is_some());
+
+        assert!(call(&a, "kill_process", json!({"pid": std::process::id()})).unwrap_err().to_string().contains("não é um servidor"));
+    }
 }

@@ -95,8 +95,7 @@ impl Claude {
             .filter_map(|k| u[k].as_u64())
             .sum();
         let out = u["output_tokens"].as_u64().unwrap_or(0);
-        let cost = msg["total_cost_usd"].as_f64().unwrap_or(0.0);
-        cx.record_usage(inp, out, cost);
+        cx.record_usage(inp, out, msg["total_cost_usd"].as_f64());
         let failed = msg["is_error"] == true || s(msg, "subtype").starts_with("error");
         if self.interrupted {
             cx.say("notice", "Interrompido.");

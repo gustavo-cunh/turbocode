@@ -34,6 +34,9 @@ jobs:
       - name: Svelte & TypeScript check
         run: npm run check
 
+      - name: Frontend tests
+        run: npm test
+
       - name: Frontend build
         run: npm run build
 

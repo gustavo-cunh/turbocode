@@ -165,7 +165,7 @@ fn tools() -> Value {
         ),
         tool(
             "stop_agent",
-            "Encerra um agente em execução neste projeto pelo nome.",
+            "Encerra um agente em execução neste projeto pelo nome. Se não foi você quem o abriu, o usuário precisa permitir.",
             json!({"agent": {"type": "string", "description": "Nome exato do agente retornado por list_agents"}}),
             &["agent"],
             false
@@ -184,7 +184,7 @@ fn tools() -> Value {
                 "key": {"type": "string", "description": "Chave curta (ex: arquitetura, decisao-auth, bugs-conhecidos)"},
                 "content": {"type": "string", "description": "Conteúdo a memorizar"},
                 "tags": {"type": "string", "description": "Tags separadas por vírgula (opcional)"},
-                "global": {"type": "boolean", "description": "Se true, vale para todos os projetos"}
+                "global": {"type": "boolean", "description": "Se true, vale para todos os projetos, e o usuário precisa permitir"}
             }),
             &["key", "content"],
             false
@@ -192,17 +192,17 @@ fn tools() -> Value {
         tool("memory_get", "Lê uma entrada da memória compartilhada pela chave.", json!({"key": {"type": "string"}}), &["key"], true),
         tool("memory_search", "Busca na memória compartilhada persistente por texto ou tag.", json!({"query": {"type": "string"}}), &["query"], true),
         tool("memory_list", "Lista todas as chaves salvas na memória compartilhada deste projeto e global.", json!({}), &[], true),
-        tool("memory_delete", "Remove uma entrada da memória compartilhada pelo id ou chave.", json!({"key": {"type": "string"}}), &["key"], false),
+        tool("memory_delete", "Remove uma entrada da memória deste projeto pela chave. As globais só o usuário remove.", json!({"key": {"type": "string"}}), &["key"], false),
         tool("workspace_info", "Retorna nome, pasta raiz e resumo do projeto atual.", json!({}), &[], true),
         tool("list_files", "Lista arquivos do projeto (respeitando .gitignore).", json!({"filter": {"type": "string"}}), &[], true),
         tool("read_file", "Lê um arquivo do projeto pelo caminho relativo.", json!({"path": {"type": "string"}}), &["path"], true),
-        tool("write_file", "Grava conteúdo em um arquivo do projeto.", json!({"path": {"type": "string"}, "content": {"type": "string"}}), &["path", "content"], false),
+        tool("write_file", "Grava conteúdo em um arquivo do projeto. Se o arquivo já existe, leia antes com read_file; se ele mudou desde então, a gravação é recusada.", json!({"path": {"type": "string"}, "content": {"type": "string"}}), &["path", "content"], false),
         tool("search_code", "Busca texto ou regex nos arquivos do projeto.", json!({"query": {"type": "string"}, "regex": {"type": "boolean"}}), &["query"], true),
         tool("git_status", "Retorna branch atual e arquivos alterados no Git.", json!({}), &[], true),
         tool("git_diff", "Retorna o diff Git de um arquivo específico.", json!({"path": {"type": "string"}}), &["path"], true),
         tool("git_branches", "Lista branches locais e remotas do repositório.", json!({}), &[], true),
         tool("list_processes", "Lista portas locais e processos de desenvolvimento em execução.", json!({}), &[], true),
-        tool("kill_process", "Encerra um processo de desenvolvimento pelo PID.", json!({"pid": {"type": "integer"}}), &["pid"], false),
+        tool("kill_process", "Encerra um processo deste projeto que esteja usando uma porta, pelo PID mostrado em list_processes. O usuário precisa permitir.", json!({"pid": {"type": "integer"}}), &["pid"], false),
         tool("list_skills", "Lista as skills instaladas e ativas no Marketplace do TurboCode.", json!({}), &[], true),
         tool("get_skill", "Obtém as instruções completas de uma skill instalada pelo id ou nome.", json!({"name": {"type": "string"}}), &["name"], true),
         tool("list_prompts", "Lista os prompts salvos na biblioteca do projeto.", json!({}), &[], true),
@@ -211,7 +211,7 @@ fn tools() -> Value {
         tool("open_browser", "Abre uma URL no painel de navegador embutido LIVE ao lado dos panes dos agentes.", json!({"url": {"type": "string"}}), &["url"], false),
         tool(
             "squad_spawn",
-            "Dispara vários agentes em paralelo em panes visíveis no grid (ex: backend-archit, security-audit, qa).",
+            "Dispara vários agentes em paralelo, lado a lado na tela. Até 8 ao mesmo tempo no projeto; eles não podem abrir outros. Cada um responde com reply; use wait_for_reply para acompanhar.",
             json!({
                 "workers": {
                     "type": "array",
@@ -285,6 +285,18 @@ fn call(bus: &Bus, token: &str, name: &str, args: &Value) -> Result<String> {
             args["title"].as_str().map(String::from),
             args["task"].as_str(),
         ),
+        "squad_spawn" => {
+            let list = args["workers"].as_array().ok_or_else(|| anyhow!("falta o argumento \"workers\""))?;
+            let workers = list.iter().map(|w| {
+                let s = |k: &str| w[k].as_str().map(String::from);
+                Ok(super::Worker {
+                    agent_id: s("agent_id").ok_or_else(|| anyhow!("falta agent_id em um dos workers"))?,
+                    role: s("role").or_else(|| s("title")),
+                    task: s("task").unwrap_or_default(),
+                })
+            });
+            bus.squad(token, workers.collect::<Result<_>>()?)
+        }
         "stop_agent" => bus.stop_agent(token, text("agent")?),
         "broadcast_agents" => bus.broadcast(token, text("message")?),
         "memory_set"
@@ -308,7 +320,6 @@ fn call(bus: &Bus, token: &str, name: &str, args: &Value) -> Result<String> {
         | "open_file_in_editor"
         | "open_preview"
         | "open_browser"
-        | "squad_spawn"
         | "handoff_submit"
         | "notify_user" => bus.call_ade(token, name, args),
         other => Err(anyhow!("ferramenta desconhecida: {other}")),

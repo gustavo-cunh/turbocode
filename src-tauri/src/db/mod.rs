@@ -484,17 +484,11 @@ impl Db {
         Ok(rows)
     }
 
+    /// Só no escopo pedido: um projeto, ou as globais (`None`). Nunca mistura os dois.
     pub fn get_memory_by_key(&self, workspace_id: Option<&str>, key: &str) -> Result<Option<MemoryEntry>> {
-        let all = self.list_memory(workspace_id, None)?;
-        Ok(all
-            .into_iter()
-            .find(|m| m.key.eq_ignore_ascii_case(key) && m.workspace_id.as_deref() == workspace_id)
-            .or_else(|| {
-                self.list_memory(workspace_id, None)
-                    .ok()?
-                    .into_iter()
-                    .find(|m| m.key.eq_ignore_ascii_case(key))
-            }))
+        let mut all = self.list_memory(workspace_id, None)?;
+        all.retain(|m| m.workspace_id.as_deref() == workspace_id && m.key.eq_ignore_ascii_case(key));
+        Ok(all.into_iter().next())
     }
 
     pub fn save_memory(&self, m: &MemoryEntry) -> Result<()> {
@@ -562,6 +556,15 @@ impl Db {
     }
 
     // --- uso, custos e limites ---
+
+    /// Transforma o gasto acumulado que a CLI informa no gasto desde a última vez.
+    pub fn cost_since_last(&self, conversation: &str, total: f64) -> Result<f64> {
+        let key = format!("cost:{conversation}");
+        let before: f64 = self.setting(&key)?.and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        self.set_setting(&key, Some(&total.to_string()))?;
+        // Menor que antes: a CLI recomeçou a conta.
+        Ok(if total >= before { total - before } else { total })
+    }
 
     pub fn record_usage(
         &self,
@@ -735,5 +738,43 @@ impl Db {
             limits,
             alerts,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn memory(id: &str, ws: Option<&str>) -> MemoryEntry {
+        MemoryEntry {
+            id: id.into(),
+            workspace_id: ws.map(Into::into),
+            key: "Estilo".into(),
+            tags: String::new(),
+            content: "x".into(),
+            author: "x".into(),
+            updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn memoria_de_um_projeto_nao_toca_a_de_outro() {
+        let db = Db::memory().unwrap();
+        db.save_memory(&memory("1", Some("a"))).unwrap();
+        assert!(db.get_memory_by_key(None, "estilo").unwrap().is_none(), "global não acha a do projeto");
+        assert!(db.get_memory_by_key(Some("b"), "estilo").unwrap().is_none());
+        db.save_memory(&memory("2", None)).unwrap();
+        assert_eq!(db.get_memory_by_key(Some("a"), "ESTILO").unwrap().unwrap().id, "1");
+        assert_eq!(db.get_memory_by_key(None, "estilo").unwrap().unwrap().id, "2");
+        assert!(db.get_memory_by_key(Some("b"), "estilo").unwrap().is_none(), "projeto não acha a global");
+    }
+
+    #[test]
+    fn gasto_acumulado_vira_gasto_por_resposta() {
+        let db = Db::memory().unwrap();
+        let turns: Vec<f64> = [1.0, 2.0, 2.0, 3.5].iter().map(|t| db.cost_since_last("c", *t).unwrap()).collect();
+        assert_eq!(turns, [1.0, 1.0, 0.0, 1.5]);
+        assert_eq!(db.cost_since_last("c", 0.5).unwrap(), 0.5, "a CLI recomeçou a conta");
+        assert_eq!(db.cost_since_last("outra", 4.0).unwrap(), 4.0);
     }
 }

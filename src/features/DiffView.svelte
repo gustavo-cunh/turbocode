@@ -3,7 +3,11 @@
   import { theme } from '../stores/theme.svelte'
   import { options } from './monaco-options'
 
-  let { path, diff, before = 'Antes', after = 'Depois' }: { path: string; diff: GitDiff; before?: string; after?: string } = $props()
+  let { path, diff, before = 'Antes', after = 'Depois', columns = false }: {
+    path: string; diff: GitDiff; before?: string; after?: string
+    /** Sempre lado a lado, mesmo em pouco espaço: quem usa põe um título sobre cada lado. */
+    columns?: boolean
+  } = $props()
 
   function editor(el: HTMLElement) {
     let stop = () => {}
@@ -15,6 +19,7 @@
       const modified = monaco.editor.createModel(diff.modified, lang)
       const ed = monaco.editor.createDiffEditor(el, {
         ...options, readOnly: true, theme: monacoTheme(theme.dark), hideUnchangedRegions: { enabled: true },
+        useInlineViewWhenSpaceIsLimited: !columns,
       })
       ed.setModel({ original, modified })
       const off = $effect.root(() => {

@@ -3,6 +3,7 @@
   import { api } from '../stores/api'
   import type { AccountUsage, ProfileLimit, UsageSummary } from '../stores/types'
   import { attempt, confirm, toast, ui } from '../stores/ui.svelte'
+  import { poll } from '../stores/timing'
   import Icon from '../ui/Icon.svelte'
 
   let { p }: { p: Project } = $props()
@@ -23,8 +24,7 @@
   $effect(() => {
     void period
     void load()
-    const t = setInterval(() => void load(), 10_000)
-    return () => clearInterval(t)
+    return poll(load, 10_000)
   })
 
   const fmtTok = (n: number) =>
@@ -76,7 +76,7 @@
 </script>
 
 <div class="panel-head">
-  <span class="grow">Custos e Limites</span>
+  <span class="grow">Custos e limites</span>
   <button class="ib" aria-label="Atualizar" title="Atualizar" onclick={load}><Icon name="refresh" size={14} /></button>
   <button class="ib" aria-label="Zerar histórico" title="Zerar histórico" onclick={resetLog}><Icon name="trash" size={14} /></button>
 </div>
@@ -95,16 +95,21 @@
         <span class="mgk-tick-bl" aria-hidden="true"></span>
         <div class="kicker">Tokens</div>
         <div class="val tnum">{fmtTok(summary.totalInput + summary.totalOutput)}</div>
-        <div class="sub tnum">{fmtTok(summary.totalInput)} in · {fmtTok(summary.totalOutput)} out</div>
+        <div class="sub tnum">{fmtTok(summary.totalInput)} lidos · {fmtTok(summary.totalOutput)} escritos</div>
       </section>
       <section class="mgk-card mgk-ticks kpi">
         <span class="mgk-tick-tr" aria-hidden="true"></span>
         <span class="mgk-tick-bl" aria-hidden="true"></span>
-        <div class="kicker">Gasto Est.</div>
+        <div class="kicker">Gasto estimado</div>
         <div class="val tnum">{fmtUsd(summary.totalCostUsd)}</div>
         <div class="sub tnum">{summary.alerts.length} {summary.alerts.length === 1 ? 'alerta' : 'alertas'}</div>
       </section>
     </div>
+
+    <p class="muted note">
+      Só conta o chat. Quando a CLI informa o gasto, usamos o valor dela. Nas outras, é uma média que não considera o
+      modelo: serve só de ordem de grandeza. Em planos por assinatura, não é o que você paga.
+    </p>
 
     {#each summary.alerts as al}
       <div class="alert" role="alert">
@@ -202,7 +207,7 @@
             <strong class="ell grow">{agentName(b.id)}</strong>
             <span class="tnum cost">{fmtUsd(b.costUsd)}</span>
           </div>
-          <div class="sub tnum">{fmtTok(b.inputTokens)} in · {fmtTok(b.outputTokens)} out</div>
+          <div class="sub tnum">{fmtTok(b.inputTokens)} lidos · {fmtTok(b.outputTokens)} escritos</div>
         </div>
       {:else}
         <p class="empty">Sem uso registrado por agente.</p>
@@ -235,6 +240,7 @@
   .ptab:hover { color: var(--text); border-color: var(--border-strong); }
   .ptab.on { background: var(--blood-900); border-color: color-mix(in srgb, var(--blood-500) 60%, transparent); color: var(--text); }
   .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .note { margin: 0; font-size: 11.5px; line-height: 1.5; }
   .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .kpi { padding: 10px; }
   .val { margin-top: 3px; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }

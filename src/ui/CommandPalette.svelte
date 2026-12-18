@@ -74,27 +74,27 @@
     const list: Cmd[] = [
       { id: 'settings', label: 'Abrir Configurações', hint: 'Ctrl+,', run: () => (app.settingsDialog = true) },
       { id: 'theme', label: `Alternar Tema (${theme.dark ? 'Claro' : 'Escuro'})`, run: () => theme.toggle() },
-      { id: 'autosave', label: `Auto-Save: ${settings.autoSave ? 'Desativar' : 'Ativar'}`, run: () => settings.update('autoSave', !settings.autoSave) },
-      { id: 'wrap', label: `Word Wrap: ${settings.wordWrap === 'on' ? 'Desativar' : 'Ativar'}`, run: () => settings.update('wordWrap', settings.wordWrap === 'on' ? 'off' : 'on') },
+      { id: 'autosave', label: `${settings.autoSave ? 'Desligar' : 'Ligar'} salvamento automático`, run: () => settings.update('autoSave', !settings.autoSave) },
+      { id: 'wrap', label: `${settings.wordWrap === 'on' ? 'Desligar' : 'Ligar'} quebra de linhas longas`, run: () => settings.update('wordWrap', settings.wordWrap === 'on' ? 'off' : 'on') },
       { id: 'minimap', label: `Minimapa: ${settings.minimap ? 'Ocultar' : 'Mostrar'}`, run: () => settings.update('minimap', !settings.minimap) },
-      { id: 'updates', label: 'Verificar Atualizações (App e CLIs)', run: () => (app.updatesDialog = true) },
-      { id: 'remote', label: 'Abrir Acesso Remoto ADE (Web / Celular)', run: () => (app.remoteDialog = true) },
+      { id: 'updates', label: 'Verificar atualizações do app e dos agentes', run: () => (app.updatesDialog = true) },
+      { id: 'remote', label: 'Acesso remoto pelo celular', run: () => (app.remoteDialog = true) },
     ]
     if (p) {
       list.push(
-        { id: 'memory', label: 'Abrir Memória Compartilhada Persistente', run: () => (p.view = 'memory') },
-        { id: 'skills', label: 'Abrir Marketplace de Skills', run: () => (p.view = 'skills') },
+        { id: 'memory', label: 'Abrir memória compartilhada', run: () => (p.view = 'memory') },
+        { id: 'skills', label: 'Abrir habilidades dos agentes', run: () => (p.view = 'skills') },
         { id: 'saveall', label: 'Salvar todos os arquivos', run: () => { for (const d of p.dirty) void p.save(d); toast('Arquivos salvos.') } },
-        { id: 'aidock', label: 'Alternar Painel de IAs (Direita)', hint: 'Ctrl+Shift+A', run: () => (p.aiDock.open = !p.aiDock.open) },
-        { id: 'orch', label: 'Abrir Orquestrador Multi-Agente', run: () => { p.aiDock.open = true; p.aiDock.mode = 'orchestrator' } },
-        { id: 'preview', label: 'Abrir Preview Integrado', hint: 'Ctrl+Shift+B', run: () => p.openPreview() },
-        { id: 'term', label: 'Alternar Terminal', hint: "Ctrl+'", run: () => void p.toggleTerminal() },
-        { id: 'procs', label: 'Abrir Gerenciador de Portas e Processos', run: () => (p.bottom = { ...p.bottom, open: true, tab: 'processes' }) },
-        { id: 'prompts', label: 'Abrir Biblioteca de Prompts e Instruções', hint: 'Ctrl+Shift+P', run: () => (p.view = 'prompts') },
-        { id: 'costs', label: 'Abrir Painel de Custos e Limites', hint: 'Ctrl+Shift+C', run: () => (p.view = 'costs') },
+        { id: 'aidock', label: 'Mostrar ou ocultar o painel de agentes', hint: 'Ctrl+Shift+A', run: () => (p.aiDock.open = !p.aiDock.open) },
+        { id: 'orch', label: 'Abrir vários agentes de uma vez', run: () => { p.aiDock.open = true; p.aiDock.mode = 'orchestrator' } },
+        { id: 'preview', label: 'Abrir navegador integrado', hint: 'Ctrl+Shift+B', run: () => p.openPreview() },
+        { id: 'term', label: 'Mostrar ou ocultar o terminal', hint: "Ctrl+'", run: () => void p.toggleTerminal() },
+        { id: 'procs', label: 'Ver servidores locais', run: () => (p.bottom = { ...p.bottom, open: true, tab: 'processes' }) },
+        { id: 'prompts', label: 'Abrir textos prontos e instruções', hint: 'Ctrl+Shift+P', run: () => (p.view = 'prompts') },
+        { id: 'costs', label: 'Abrir custos e limites', hint: 'Ctrl+Shift+C', run: () => (p.view = 'costs') },
       )
       for (const a of app.agents.filter((x) => app.detected[x.id]?.path)) {
-        list.push({ id: `spawn:${a.id}`, label: `Disparar agente: ${a.name}`, run: () => void p.create(a.id) })
+        list.push({ id: `spawn:${a.id}`, label: `Abrir agente: ${a.name}`, run: () => void p.create(a.id) })
       }
     }
     if (!query) return list

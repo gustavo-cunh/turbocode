@@ -343,9 +343,9 @@ impl Adapter for Codex {
                     size: u["modelContextWindow"].as_u64().unwrap_or(0),
                 };
                 if last_in > 0 || last_out > 0 {
-                    cx.record_usage(last_in, last_out, 0.0);
+                    cx.record_usage(last_in, last_out, None);
                 } else if total > 0 {
-                    cx.record_usage(total, 0, 0.0);
+                    cx.record_usage(total, 0, None);
                 }
             }
             "serverRequest/resolved" => {

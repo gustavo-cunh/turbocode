@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>TurboCode: acesso remoto</title>
+<style nonce="{nonce}">
+  :root{--bg:#060608;--s1:#0c0c10;--s2:#111116;--bd:rgba(255,255,255,.08);--bds:rgba(255,255,255,.15);--tx:#ededf0;--tx2:#a1a1aa;--red:#e11d2e;--ok:#3fb950;--warn:#e3a008;--down:#f85149}
+  *{box-sizing:border-box} [hidden]{display:none!important}
+  body{margin:0 auto;background:var(--bg);color:var(--tx);font:16px/1.5 'Segoe UI',system-ui,sans-serif;padding:16px;max-width:860px}
+  h1{margin:4px 0 14px;font-size:20px} h2{margin:0;font-size:16px;overflow-wrap:anywhere}
+  .card{background:var(--s1);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .grow{flex:1;min-width:160px;overflow-wrap:anywhere} .muted{color:var(--tx2);margin:0}
+  input,select{background:var(--s2);color:var(--tx);border:1px solid var(--bds);border-radius:8px;padding:9px 10px;font:inherit}
+  button{background:var(--s2);color:var(--tx);border:1px solid var(--bds);border-radius:8px;padding:9px 12px;cursor:pointer;font:600 14px 'Segoe UI',system-ui,sans-serif}
+  button.primary{background:var(--red);border-color:var(--red)} button.danger{color:var(--down)} button:disabled{opacity:.5}
+  .pill{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--bds);color:var(--tx2)}
+  .working{color:var(--ok)} .awaiting{color:var(--warn)} .error{color:var(--down)}
+  .sess{border-top:1px solid var(--bd);padding-top:10px}
+  #msg{position:sticky;top:8px;border-color:var(--down)}
+</style>
+</head>
+<body>
+  <h1>TurboCode: acesso remoto</h1>
+  <p id="msg" class="card" role="alert" hidden></p>
+  <form id="auth" class="card" hidden>
+    <p>Cole o código de acesso que aparece no TurboCode:</p>
+    <div class="row"><input id="tok" class="grow" autocomplete="off" aria-label="Código de acesso" /><button class="primary">Conectar</button></div>
+  </form>
+  <main id="app"></main>
+<script nonce="{nonce}">
+'use strict'
+const $ = (id) => document.getElementById(id)
+// O código vem depois do #, que o navegador não envia ao servidor, e sai logo da barra de endereço.
+const given = new URLSearchParams(location.hash.slice(1)).get('token')
+let token = given || sessionStorage.getItem('token') || ''
+if (given) history.replaceState(null, '', '/')
+if (token) sessionStorage.setItem('token', token)
+
+const STATUS = { idle: 'Livre', working: 'Trabalhando', awaiting: 'Esperando você no computador', error: 'Erro', exited: 'Encerrado' }
+
+// Nomes de projetos e sessões entram sempre como texto, nunca como HTML.
+function el(tag, props, ...children) {
+  const e = document.createElement(tag)
+  const { on, ...rest } = props || {}
+  Object.assign(e, rest)
+  for (const name in on) e.addEventListener(name, on[name])
+  e.append(...children)
+  return e
+}
+
+function say(text) {
+  $('msg').textContent = text
+  $('msg').hidden = !text
+}
+
+async function req(url, body) {
+  const r = await fetch(url, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  })
+  if (r.status === 401) {
+    token = ''
+    sessionStorage.removeItem('token')
+    $('auth').hidden = false
+    $('app').replaceChildren()
+    throw new Error('Código de acesso inválido ou vencido.')
+  }
+  const data = await r.json()
+  if (!r.ok) throw new Error(data.error || 'Não deu certo.')
+  return data
+}
+
+async function run(job) {
+  try {
+    say('')
+    await job()
+    await load(true)
+  } catch (e) {
+    say(e instanceof TypeError ? 'Sem conexão com o TurboCode. Ele está aberto, com o acesso remoto ligado?' : e.message)
+  }
+}
+
+function composer(label, placeholder, submit, before) {
+  const input = el('input', { className: 'grow', placeholder })
+  input.setAttribute('aria-label', placeholder)
+  const form = el('form', {
+    className: 'row',
+    on: {
+      submit(e) {
+        e.preventDefault()
+        const text = input.value.trim()
+        if (text) void run(async () => { await submit(text); input.value = '' })
+      },
+    },
+  })
+  form.append(...(before ? [before] : []), input, el('button', { className: 'primary', textContent: label }))
+  return form
+}
+
+const running = (s) => s.status !== 'exited' && s.status !== 'error'
+
+function session(s) {
+  const head = el('div', { className: 'row' },
+    el('strong', { className: 'grow', textContent: s.title }),
+    el('span', { className: 'pill ' + (s.status in STATUS ? s.status : ''), textContent: STATUS[s.status] || s.status }))
+  const box = el('section', { className: 'sess' }, head)
+  if (!running(s)) return box
+  head.append(el('button', {
+    className: 'danger', textContent: 'Parar',
+    on: { click: () => confirm(`Parar "${s.title}"? O que ele estiver fazendo será interrompido.`) && void run(() => req('/api/stop', { sessionId: s.id })) },
+  }))
+  box.append(composer('Enviar', `Mensagem para ${s.title}`, (text) => req('/api/prompt', { sessionId: s.id, text })))
+  return box
+}
+
+function project(p, agents) {
+  const pick = el('select', {}, ...agents.map((a) => el('option', { value: a.id, textContent: a.name })))
+  pick.setAttribute('aria-label', 'Agente')
+  return el('div', { className: 'card' },
+    el('div', { className: 'row' },
+      el('h2', { className: 'grow', textContent: p.name }),
+      el('button', { textContent: 'Mostrar no computador', on: { click: () => void run(() => req('/api/focus', { workspaceId: p.id })) } })),
+    composer('Abrir agente', 'Tarefa para um agente novo', (prompt) => req('/api/spawn', { workspaceId: p.id, agentId: pick.value, prompt }), pick),
+    ...(p.sessions.length ? p.sessions.map(session) : [el('p', { className: 'muted', textContent: 'Nenhum agente aberto neste projeto.' })]))
+}
+
+let shown = ''
+async function load(force) {
+  if (!token) {
+    $('auth').hidden = false
+    return
+  }
+  const data = await req('/api/state')
+  $('auth').hidden = true
+  const now = JSON.stringify(data)
+  // Não redesenha à toa nem apaga o que a pessoa está escrevendo.
+  const typing = [...$('app').querySelectorAll('input')].some((i) => i.value || i === document.activeElement)
+  if (now === shown || (typing && !force)) return
+  shown = now
+  $('app').replaceChildren(...(data.projects.length
+    ? data.projects.map((p) => project(p, data.agents))
+    : [el('p', { className: 'muted', textContent: 'Nenhum projeto aberto.' })]))
+}
+
+$('auth').addEventListener('submit', (e) => {
+  e.preventDefault()
+  token = $('tok').value.trim()
+  sessionStorage.setItem('token', token)
+  $('tok').value = ''
+  void run(async () => {})
+})
+void run(async () => {})
+setInterval(() => { if (token && !document.hidden) load().catch(() => {}) }, 4000)
+</script>
+</body>
+</html>

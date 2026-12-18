@@ -17,6 +17,10 @@ pub const MAX_HOPS: u32 = 4;
 pub const MAX_CHAIN: u32 = 20;
 /// Mensagens por minuto de um mesmo agente.
 pub const MAX_PER_MINUTE: usize = 10;
+/// Agentes abertos por outros agentes que podem estar rodando ao mesmo tempo num projeto.
+pub const MAX_SPAWNED: usize = 8;
+/// Quanto um pedido de ação espera pela decisão do usuário, antes de as CLIs desistirem da chamada.
+const ACTION_WAIT: Duration = Duration::from_secs(50);
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +47,8 @@ pub struct BusConfirm {
     pub from: String,
     pub to: String,
     pub text: String,
+    /// Preenchido quando é uma ação e não uma mensagem: "encerrar o programa node.exe".
+    pub action: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -60,20 +66,38 @@ pub trait Host: Send + Sync + 'static {
     fn ready(&self, session_id: &str) -> bool;
     fn running(&self, session_id: &str) -> bool;
     fn deliver(&self, session_id: &str, text: &str) -> Result<()>;
+    /// Uma mensagem saiu da fila e a sessão não a aceitou.
+    fn undelivered(&self, _session_id: &str, _why: &str) {}
     fn log(&self, entry: BusEntry);
     fn confirm(&self, request: BusConfirm);
     fn available_agents(&self) -> Vec<(String, String)> {
         vec![]
     }
-    fn spawn_agent(&self, _workspace_id: &str, _agent_id: &str, _title: Option<String>) -> Result<String> {
+    fn spawn_agent(&self, _workspace_id: &str, _agent_id: &str, _title: Option<String>) -> Result<Peer> {
         bail!("disparo de agentes não disponível")
     }
     fn stop_agent(&self, _workspace_id: &str, _name: &str) -> Result<()> {
         bail!("parada de agentes não disponível")
     }
-    fn ade_tool(&self, _workspace_id: &str, _sender: &str, _name: &str, _args: &serde_json::Value) -> Result<String> {
+    /// `confirm` pergunta ao usuário e só devolve `Ok` se ele permitir.
+    fn ade_tool(&self, _ctx: &ToolContext, _name: &str, _args: &serde_json::Value) -> Result<String> {
         bail!("ferramenta ADE não disponível")
     }
+}
+
+/// Quem chamou uma ferramenta do app, e como pedir licença ao usuário.
+pub struct ToolContext<'a> {
+    pub workspace_id: &'a str,
+    pub session_id: &'a str,
+    pub sender: &'a str,
+    pub confirm: &'a dyn Fn(&str, &str) -> Result<()>,
+}
+
+/// Um agente de um squad.
+pub struct Worker {
+    pub agent_id: String,
+    pub role: Option<String>,
+    pub task: String,
 }
 
 #[derive(Clone)]
@@ -98,8 +122,14 @@ struct Message {
 
 struct Delivery {
     text: String,
-    chain: u32,
-    hops: u32,
+    /// Corrente e repasses; vazio quando quem escreveu foi o usuário.
+    context: Option<(u32, u32)>,
+}
+
+impl Delivery {
+    fn new(text: String, chain: u32, hops: u32) -> Self {
+        Delivery { text, context: Some((chain, hops)) }
+    }
 }
 
 #[derive(Default)]
@@ -113,10 +143,30 @@ struct State {
     chain_count: HashMap<u32, u32>,
     recent: HashMap<String, VecDeque<Instant>>,
     always_confirm: bool,
+    /// Sessões abertas por outro agente -> quem abriu.
+    spawned: HashMap<String, String>,
+    /// Ações esperando o usuário; `None` enquanto ele não decide.
+    actions: HashMap<u32, Option<bool>>,
+}
+
+impl State {
+    fn new_id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id - 1
+    }
+
+    fn set_context(&mut self, session_id: &str, context: Option<(u32, u32)>) {
+        match context {
+            Some(c) => self.context.insert(session_id.into(), c),
+            None => self.context.remove(session_id),
+        };
+    }
 }
 
 pub struct Bus {
     state: Mutex<State>,
+    /// Um disparo por vez, para a contagem do limite valer.
+    spawning: Mutex<()>,
     replied: Condvar,
     host: OnceLock<Arc<dyn Host>>,
 }
@@ -139,7 +189,7 @@ fn destructive() -> &'static Regex {
 impl Bus {
     pub fn new(always_confirm: bool) -> Arc<Self> {
         let state = State { next_id: 1, always_confirm, ..Default::default() };
-        Arc::new(Bus { state: Mutex::new(state), replied: Condvar::new(), host: OnceLock::new() })
+        Arc::new(Bus { state: Mutex::new(state), spawning: Mutex::new(()), replied: Condvar::new(), host: OnceLock::new() })
     }
 
     /// Liga ao app e começa a entregar mensagens.
@@ -187,6 +237,49 @@ impl Bus {
         self.state.lock().unwrap().context.remove(session_id);
     }
 
+    /// Tarefa escrita pelo usuário, entregue assim que o agente terminar de abrir ou ficar livre.
+    pub fn queue_user(&self, session_id: &str, text: &str) {
+        let d = Delivery { text: text.into(), context: None };
+        self.state.lock().unwrap().inbox.entry(session_id.into()).or_default().push_back(d);
+    }
+
+    fn name_of(&self, me: &Caller) -> String {
+        let peers = self.host().peers(&me.workspace_id);
+        peers.into_iter().find(|p| p.session_id == me.session_id).map_or("?".into(), |p| p.name)
+    }
+
+    /// Pergunta ao usuário antes de uma ação e espera a decisão. Sem resposta, a ação não acontece.
+    fn ask_user(&self, workspace_id: &str, sender: &str, action: &str, detail: &str, wait: Duration) -> Result<()> {
+        let id = {
+            let mut st = self.state.lock().unwrap();
+            let id = st.new_id();
+            st.actions.insert(id, None);
+            id
+        };
+        self.entry(workspace_id, "confirm", sender, "usuário", action);
+        self.host().confirm(BusConfirm {
+            message_id: id,
+            workspace_id: workspace_id.into(),
+            from: sender.into(),
+            to: String::new(),
+            text: detail.into(),
+            action: Some(action.into()),
+        });
+        let st = self.state.lock().unwrap();
+        let (mut st, _) =
+            self.replied.wait_timeout_while(st, wait, |s| s.actions.get(&id) == Some(&None)).unwrap();
+        let decision = st.actions.remove(&id).flatten();
+        drop(st);
+        match decision {
+            Some(true) => Ok(()),
+            Some(false) => {
+                self.entry(workspace_id, "denied", sender, "usuário", action);
+                bail!("o usuário recusou: {action}. Não tente de novo")
+            }
+            None => bail!("o usuário não respondeu a tempo, e nada foi feito. Avise-o antes de pedir de novo"),
+        }
+    }
+
     fn entry(&self, ws: &str, kind: &str, from: &str, to: &str, text: &str) {
         self.host().log(BusEntry {
             id: 0,
@@ -217,11 +310,62 @@ impl Bus {
         Ok(self.host().available_agents())
     }
 
+    /// Quantos agentes esta sessão ainda pode abrir. Um agente aberto por outro não abre mais nenhum.
+    fn spawn_room(&self, me: &Caller) -> Result<usize> {
+        let st = self.state.lock().unwrap();
+        ensure!(
+            !st.spawned.contains_key(&me.session_id),
+            "você foi aberto por outro agente e não pode abrir mais; faça a tarefa aqui ou peça a quem abriu você"
+        );
+        let mine: Vec<String> = st.spawned.keys().cloned().collect();
+        drop(st);
+        let peers = self.host().peers(&me.workspace_id);
+        let running = peers.iter().filter(|p| mine.contains(&p.session_id)).count();
+        Ok(MAX_SPAWNED.saturating_sub(running))
+    }
+
+    fn spawn_one(&self, me: &Caller, agent_id: &str, title: Option<String>) -> Result<String> {
+        let peer = self.host().spawn_agent(&me.workspace_id, agent_id.trim(), title)?;
+        self.state.lock().unwrap().spawned.insert(peer.session_id, me.session_id.clone());
+        Ok(peer.name)
+    }
+
+    /// Abre vários agentes e entrega a cada um a sua tarefa, com os mesmos limites de `send`.
+    pub fn squad(&self, token: &str, workers: Vec<Worker>) -> Result<String> {
+        let me = self.caller(token)?;
+        ensure!(!workers.is_empty(), "envie pelo menos um worker");
+        let _one = self.spawning.lock().unwrap();
+        let room = self.spawn_room(&me)?;
+        ensure!(
+            workers.len() <= room,
+            "o limite é de {MAX_SPAWNED} agentes abertos por agentes ao mesmo tempo; cabem mais {room}"
+        );
+        let mut lines = vec![];
+        for w in workers {
+            let result = self.spawn_one(&me, &w.agent_id, w.role).map(|name| {
+                let sent = if w.task.trim().is_empty() { Ok("iniciado".into()) } else { self.send(token, &name, &w.task) };
+                (name, sent)
+            });
+            lines.push(match result {
+                Ok((name, Ok(sent))) => format!("{name}: {sent}"),
+                Ok((name, Err(e))) => format!("{name}: iniciado, mas a tarefa não foi enviada ({e:#})"),
+                Err(e) => format!("{}: não iniciou ({e:#})", w.agent_id),
+            });
+        }
+        Ok(lines.join("\n"))
+    }
+
     pub fn spawn_agent(&self, token: &str, agent_id: &str, title: Option<String>, task: Option<&str>) -> Result<String> {
         let me = self.caller(token)?;
-        let peers = self.host().peers(&me.workspace_id);
-        let sender = peers.iter().find(|p| p.session_id == me.session_id).map_or("?".into(), |p| p.name.clone());
-        let spawned = self.host().spawn_agent(&me.workspace_id, agent_id.trim(), title)?;
+        let sender = self.name_of(&me);
+        let spawned = {
+            let _one = self.spawning.lock().unwrap();
+            ensure!(
+                self.spawn_room(&me)? > 0,
+                "o limite de {MAX_SPAWNED} agentes abertos por agentes foi atingido; encerre algum com stop_agent"
+            );
+            self.spawn_one(&me, agent_id, title)?
+        };
         self.entry(&me.workspace_id, "message", &sender, &spawned, &format!("Agente \"{spawned}\" ({agent_id}) disparado."));
         if let Some(msg) = task.filter(|t| !t.trim().is_empty()) {
             let sent = self.send(token, &spawned, msg)?;
@@ -232,8 +376,16 @@ impl Bus {
 
     pub fn stop_agent(&self, token: &str, name: &str) -> Result<String> {
         let me = self.caller(token)?;
+        let sender = self.name_of(&me);
         let peers = self.host().peers(&me.workspace_id);
-        let sender = peers.iter().find(|p| p.session_id == me.session_id).map_or("?".into(), |p| p.name.clone());
+        let target = peers.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()));
+        let target = target.ok_or_else(|| anyhow!("não há agente em execução chamado \"{}\"", name.trim()))?;
+        // Quem abriu pode encerrar. A sessão dos outros só com a licença do usuário.
+        let opener = self.state.lock().unwrap().spawned.get(&target.session_id).cloned();
+        if opener.as_deref() != Some(&me.session_id) {
+            let detail = "A tarefa que ele estiver fazendo será interrompida.";
+            self.ask_user(&me.workspace_id, &sender, &format!("encerrar o agente \"{}\"", target.name), detail, ACTION_WAIT)?;
+        }
         self.host().stop_agent(&me.workspace_id, name.trim())?;
         self.entry(&me.workspace_id, "message", &sender, name.trim(), "Agente encerrado.");
         Ok(format!("Agente \"{}\" encerrado.", name.trim()))
@@ -256,9 +408,12 @@ impl Bus {
 
     pub fn call_ade(&self, token: &str, name: &str, args: &serde_json::Value) -> Result<String> {
         let me = self.caller(token)?;
-        let peers = self.host().peers(&me.workspace_id);
-        let sender = peers.iter().find(|p| p.session_id == me.session_id).map_or("agent".into(), |p| p.name.clone());
-        self.host().ade_tool(&me.workspace_id, &sender, name, args)
+        let sender = self.name_of(&me);
+        let confirm =
+            |action: &str, detail: &str| self.ask_user(&me.workspace_id, &sender, action, detail, ACTION_WAIT);
+        let ctx =
+            ToolContext { workspace_id: &me.workspace_id, session_id: &me.session_id, sender: &sender, confirm: &confirm };
+        self.host().ade_tool(&ctx, name, args)
     }
 
     pub fn send(&self, token: &str, to: &str, text: &str) -> Result<String> {
@@ -324,6 +479,7 @@ impl Bus {
                 from: sender,
                 to: target.name.clone(),
                 text: text.into(),
+                action: None,
             });
             return Ok(format!(
                 "Mensagem {id} aguardando a confirmação do usuário, porque pode ser destrutiva. \
@@ -344,14 +500,20 @@ impl Bus {
              reply do servidor MCP turbocode, usando message_id={id}.]",
             m.from.1, m.text
         );
-        let (to, d) = (m.to.0.clone(), Delivery { text, chain: m.chain, hops: m.hops });
+        let (to, d) = (m.to.0.clone(), Delivery::new(text, m.chain, m.hops));
         st.inbox.entry(to).or_default().push_back(d);
     }
 
     /// Decisão do usuário sobre uma mensagem retida.
     pub fn resolve_confirm(&self, id: u32, allow: bool) -> Result<()> {
         let mut st = self.state.lock().unwrap();
-        let m = st.messages.get_mut(&id).ok_or_else(|| anyhow!("mensagem não encontrada"))?;
+        if let Some(decision) = st.actions.get_mut(&id) {
+            *decision = Some(allow);
+            drop(st);
+            self.replied.notify_all();
+            return Ok(());
+        }
+        let m = st.messages.get_mut(&id).ok_or_else(|| anyhow!("O pedido expirou e nada foi feito. Se ainda fizer sentido, o agente pode pedir de novo."))?;
         ensure!(m.pending_confirm, "mensagem já resolvida");
         m.pending_confirm = false;
         m.denied = !allow;
@@ -361,7 +523,7 @@ impl Bus {
             Self::enqueue(&mut st, id);
         } else if !waiting {
             let text = format!("[TurboCode] O usuário recusou a mensagem {id} para \"{to}\". Não tente de novo.");
-            st.inbox.entry(from.0).or_default().push_back(Delivery { text, chain, hops });
+            st.inbox.entry(from.0).or_default().push_back(Delivery::new(text, chain, hops));
         }
         drop(st);
         self.replied.notify_all();
@@ -380,7 +542,7 @@ impl Bus {
             (m.workspace_id.clone(), m.from.clone(), m.to.1.clone(), m.waiting, m.chain, m.hops);
         *st.chain_count.entry(chain).or_default() += 1;
         if !waiting {
-            let d = Delivery { text: format!("[Resposta de \"{to}\" à mensagem {id}]\n{text}"), chain, hops };
+            let d = Delivery::new(format!("[Resposta de \"{to}\" à mensagem {id}]\n{text}"), chain, hops);
             st.inbox.entry(from.0).or_default().push_back(d);
         }
         drop(st);
@@ -431,7 +593,8 @@ impl Bus {
         let mut st = self.state.lock().unwrap();
         let all: Vec<Delivery> = st.inbox.remove(&me.session_id).unwrap_or_default().into();
         if let Some(d) = all.last() {
-            st.context.insert(me.session_id, (d.chain, d.hops));
+            let context = d.context;
+            st.set_context(&me.session_id, context);
         }
         Ok(all.into_iter().map(|d| d.text).collect())
     }
@@ -450,12 +613,14 @@ impl Bus {
                 let mut st = self.state.lock().unwrap();
                 let d = st.inbox.get_mut(&session).and_then(|q| q.pop_front());
                 if let Some(d) = &d {
-                    st.context.insert(session.clone(), (d.chain, d.hops));
+                    st.set_context(&session, d.context);
                 }
                 d
             };
             if let Some(d) = next {
-                let _ = self.host().deliver(&session, &d.text);
+                if let Err(e) = self.host().deliver(&session, &d.text) {
+                    self.host().undelivered(&session, &format!("{e:#}"));
+                }
             }
         }
     }
@@ -470,14 +635,28 @@ pub(crate) mod tests {
         pub delivered: Mutex<Vec<(String, String)>>,
         pub log: Mutex<Vec<BusEntry>>,
         pub confirms: Mutex<Vec<BusConfirm>>,
+        pub spawned: Mutex<Vec<String>>,
+        pub stopped: Mutex<Vec<String>>,
+    }
+
+    fn peer(id: &str) -> Peer {
+        Peer { session_id: id.into(), name: id.to_uppercase(), agent: "x".into(), status: "idle".into() }
     }
 
     impl Host for Fake {
         fn peers(&self, _: &str) -> Vec<Peer> {
-            ["a", "b"]
-                .iter()
-                .map(|n| Peer { session_id: n.to_string(), name: n.to_uppercase(), agent: "x".into(), status: "idle".into() })
-                .collect()
+            let spawned = self.spawned.lock().unwrap().clone();
+            ["a".to_string(), "b".to_string()].into_iter().chain(spawned).map(|n| peer(&n)).collect()
+        }
+        fn spawn_agent(&self, _: &str, _: &str, _: Option<String>) -> Result<Peer> {
+            let mut list = self.spawned.lock().unwrap();
+            let id = format!("s{}", list.len());
+            list.push(id.clone());
+            Ok(peer(&id))
+        }
+        fn stop_agent(&self, _: &str, name: &str) -> Result<()> {
+            self.stopped.lock().unwrap().push(name.into());
+            Ok(())
         }
         fn ready(&self, _: &str) -> bool {
             true
@@ -517,6 +696,85 @@ pub(crate) mod tests {
         assert_eq!(host.delivered.lock().unwrap().len(), 1, "resposta já lida não é repetida");
         assert!(bus.send("token falso", "b", "oi").is_err());
         assert!(bus.send(&a, "C", "oi").unwrap_err().to_string().contains("Disponíveis: B"));
+    }
+
+    fn workers(n: usize, task: &str) -> Vec<Worker> {
+        (0..n).map(|_| Worker { agent_id: "x".into(), role: None, task: task.into() }).collect()
+    }
+
+    #[test]
+    fn squad_tem_limite_e_nao_se_multiplica() {
+        let (bus, host, a, _) = setup();
+        assert!(bus.squad(&a, workers(MAX_SPAWNED + 1, "")).is_err());
+        assert!(host.spawned.lock().unwrap().is_empty(), "acima do limite não abre nenhum");
+        bus.squad(&a, workers(6, "resuma o projeto")).unwrap();
+        bus.pump();
+        assert_eq!(host.delivered.lock().unwrap().len(), 6);
+        assert!(bus.squad(&a, workers(3, "")).unwrap_err().to_string().contains("cabem mais 2"));
+        let child = bus.register("s0", "w");
+        assert!(bus.spawn_agent(&child, "x", None, None).is_err(), "quem foi aberto por agente não abre outros");
+        assert!(bus.squad(&child, workers(1, "")).is_err());
+        bus.spawn_agent(&a, "x", None, None).unwrap();
+        bus.spawn_agent(&a, "x", None, None).unwrap();
+        assert!(bus.spawn_agent(&a, "x", None, None).is_err());
+    }
+
+    #[test]
+    fn tarefa_destrutiva_de_squad_espera_o_usuario() {
+        let (bus, host, a, _) = setup();
+        bus.squad(&a, workers(1, "apague a pasta dist")).unwrap();
+        bus.pump();
+        assert!(host.delivered.lock().unwrap().is_empty());
+        assert_eq!(host.confirms.lock().unwrap().len(), 1);
+    }
+
+    /// Responde ao primeiro pedido de confirmação que aparecer.
+    fn answer(bus: &Arc<Bus>, host: &Arc<Fake>, allow: bool) -> std::thread::JoinHandle<()> {
+        let (bus, host) = (bus.clone(), host.clone());
+        std::thread::spawn(move || loop {
+            let next = host.confirms.lock().unwrap().pop();
+            if let Some(c) = next {
+                return bus.resolve_confirm(c.message_id, allow).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        })
+    }
+
+    #[test]
+    fn encerrar_agente_alheio_pede_licenca() {
+        let (bus, host, a, _) = setup();
+        let t = answer(&bus, &host, false);
+        assert!(bus.stop_agent(&a, "B").unwrap_err().to_string().contains("recusou"));
+        t.join().unwrap();
+        assert!(host.stopped.lock().unwrap().is_empty());
+        let t = answer(&bus, &host, true);
+        bus.stop_agent(&a, "B").unwrap();
+        t.join().unwrap();
+        bus.spawn_agent(&a, "x", None, None).unwrap();
+        bus.stop_agent(&a, "S0").unwrap();
+        assert_eq!(*host.stopped.lock().unwrap(), ["B", "S0"]);
+        assert!(host.confirms.lock().unwrap().is_empty(), "o próprio filho não precisa de licença");
+    }
+
+    #[test]
+    fn acao_sem_resposta_nao_acontece() {
+        let (bus, host, _, _) = setup();
+        assert!(bus.ask_user("w", "A", "x", "", Duration::from_millis(20)).is_err());
+        let id = host.confirms.lock().unwrap()[0].message_id;
+        assert!(bus.resolve_confirm(id, true).unwrap_err().to_string().contains("expirou"));
+    }
+
+    #[test]
+    fn tarefa_do_usuario_comeca_corrente_nova() {
+        let (bus, host, a, b) = setup();
+        bus.send(&a, "B", "continue").unwrap();
+        bus.pump();
+        assert!(bus.state.lock().unwrap().context.contains_key("b"));
+        bus.queue_user("b", "minha tarefa");
+        bus.pump();
+        assert_eq!(host.delivered.lock().unwrap()[1].1, "minha tarefa");
+        assert!(!bus.state.lock().unwrap().context.contains_key("b"));
+        assert!(bus.check_inbox(&b).unwrap().is_empty());
     }
 
     #[test]

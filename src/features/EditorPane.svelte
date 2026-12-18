@@ -8,6 +8,7 @@
   import { app, type Doc, type Project } from '../stores/app.svelte'
   import { theme } from '../stores/theme.svelte'
   import { settings } from '../stores/settings.svelte'
+  import { autosaver } from '../stores/timing'
   import { toast } from '../stores/ui.svelte'
   import Icon from '../ui/Icon.svelte'
   import ConflictView from './github/ConflictView.svelte'
@@ -40,16 +41,15 @@
       const view = views.get(key)
       if (view) ed.restoreViewState(view)
       let loading = false
-      let autoSaveTimer: ReturnType<typeof setTimeout> | undefined
+      // Arquivo fechado sem salvar, ou aba de projeto fechada: não há mais o que gravar.
+      const open = () => app.projects.includes(p) && p.docs.includes(d)
+      const auto = autosaver(() => {
+        if (settings.autoSave && open() && d.text !== d.saved && !d.conflict) void p.save(d)
+      })
       model.onDidChangeContent(() => {
         if (loading) return
         d.text = model.getValue()
-        if (settings.autoSave) {
-          clearTimeout(autoSaveTimer)
-          autoSaveTimer = setTimeout(() => {
-            if (d.text !== d.saved && !d.conflict) void p.save(d)
-          }, 900)
-        }
+        auto.touch()
       })
       const syncCursor = () => {
         const pos = ed.getPosition()
@@ -107,7 +107,7 @@
       })
       ed.focus()
       stop = () => {
-        clearTimeout(autoSaveTimer)
+        auto.flush()
         views.set(key, ed.saveViewState())
         d.reveal = undefined
         off()

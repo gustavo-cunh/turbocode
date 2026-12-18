@@ -17,7 +17,7 @@
 
 <div class="bar">
   <button class="tab" class:on={p.bottom.tab === 'bus'} onclick={() => (p.bottom.tab = 'bus')}>Conversas entre agentes</button>
-  <button class="tab" class:on={p.bottom.tab === 'processes'} onclick={() => (p.bottom.tab = 'processes')}>Portas e Processos</button>
+  <button class="tab" class:on={p.bottom.tab === 'processes'} onclick={() => (p.bottom.tab = 'processes')}>Servidores locais</button>
   {#each p.terminals as t (t.id)}
     <span class="tab" class:on={p.bottom.tab === 'terminal' && current?.id === t.id}>
       <button onclick={() => (p.bottom = { open: true, tab: 'terminal', terminal: t.id })}>{t.title} <span class="muted">{t.shell}</span></button>

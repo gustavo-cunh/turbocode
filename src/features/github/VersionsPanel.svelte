@@ -51,10 +51,10 @@
 {/if}
 
 <style>
-  .tabs { display: flex; gap: 4px; min-width: 0; margin-left: -4px; overflow: hidden; }
+  .tabs { display: flex; gap: 2px; min-width: 0; margin-left: -4px; overflow: hidden; }
   .tabs button {
-    padding: 4px 9px; border-radius: var(--radius-control); border: 1px solid transparent;
-    font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 4px 5px; border-radius: var(--radius-control); border: 1px solid transparent;
+    font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0; text-transform: uppercase;
     color: var(--text-3); white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   }
   .tabs button:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }

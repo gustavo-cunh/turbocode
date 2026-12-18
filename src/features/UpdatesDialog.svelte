@@ -26,7 +26,7 @@
       appStatus = 'Atualização instalada. Reinicie o app para concluir.'
       toast(appStatus)
     } catch (err) {
-      appStatus = `Atualização automática não configurada neste build (${String(err)}).`
+      appStatus = `Não foi possível atualizar agora (${String(err)}).`
     } finally {
       installingApp = false
     }
@@ -77,7 +77,7 @@
       {#if appStatus}<p class="muted status">{appStatus}</p>{/if}
     </section>
 
-    <div class="kicker sec">CLIs de Agentes</div>
+    <div class="kicker sec">Agentes instalados</div>
     <div class="mgk-card list">
       {#each app.cliUpdates as u (u.agentId)}
         <div class="cli-row">
@@ -105,7 +105,7 @@
           {/if}
         </div>
       {:else}
-        <p class="empty">{app.checkingUpdates ? 'Consultando versões das CLIs…' : 'Nenhuma CLI verificada ainda.'}</p>
+        <p class="empty">{app.checkingUpdates ? 'Consultando versões…' : 'Nenhum agente verificado ainda.'}</p>
       {/each}
     </div>
   </dialog>

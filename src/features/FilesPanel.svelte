@@ -3,14 +3,12 @@
   import type { Project } from '../stores/app.svelte'
   import type { FileEntry } from '../stores/types'
   import { attempt, confirm, openMenu, prompt, type MenuItem } from '../stores/ui.svelte'
+  import { poll } from '../stores/timing'
   import Icon from '../ui/Icon.svelte'
 
   let { p }: { p: Project } = $props()
 
-  $effect(() => {
-    const t = setInterval(() => void p.refreshTree(), 4000)
-    return () => clearInterval(t)
-  })
+  $effect(() => poll(() => p.refreshTree(), 4000))
 
   const parent = (path: string) => path.split('/').slice(0, -1).join('/')
   const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)

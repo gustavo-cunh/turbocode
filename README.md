@@ -5,9 +5,13 @@ Editor para Windows feito em torno de agentes de código. Cada projeto é uma ab
 - **Chat ou terminal.** O chat é o padrão: respostas formatadas, comparação das mudanças, pedidos de permissão em botões. Um clique no topo da sessão leva a mesma conversa para o terminal, e outro a traz de volta.
 - **Várias contas por agente**, cada uma numa pasta própria, com troca em um clique.
 - **Agentes que conversam entre si**, com log visível, limites contra loops e confirmação para pedidos destrutivos.
-- **O resto de um editor**: arquivos, abas, busca, git, histórico de conversas e terminal.
+- **GitHub sem terminal**: baixar, salvar versões, enviar, resolver conflitos e pedir revisão, com várias contas.
+- **O resto de um editor**: arquivos, abas, busca, histórico de conversas, terminal, navegador embutido e custos estimados.
 
-O app nunca lê, copia, mostra nem guarda senhas ou tokens. O login é feito em cada CLI e fica na pasta dela.
+Senhas e tokens:
+
+- **Agentes.** O login é feito em cada CLI e fica na pasta dela. O app não lê, copia nem mostra essas credenciais.
+- **GitHub.** O app nunca pede a sua senha. O token do login fica só no Gerenciador de Credenciais do Windows, fora do banco de dados, dos logs, da interface e do `.git/config`.
 
 ## Requisitos
 
@@ -34,6 +38,7 @@ Verificações:
 
 ```powershell
 npm run check              # tipos do frontend
+npm test                   # lógica do frontend
 cd src-tauri; cargo test   # backend; também regenera src/stores/types.ts
 ```
 
@@ -79,6 +84,43 @@ A conta "Sistema" é a que a CLI já usa fora do app. Uma conta nova começa sem
 | Antigravity | Conta única: o login fica numa entrada fixa do cofre do Windows ([pedido em aberto](https://github.com/google-antigravity/antigravity-cli/issues/2276)) |
 
 Variáveis como `ANTHROPIC_API_KEY` e `OPENAI_API_KEY`, que passariam por cima da conta escolhida, são retiradas das sessões.
+
+## GitHub
+
+Na tela inicial, clique em **Entrar com o GitHub**, copie o código que aparece e cole-o na página que abre no navegador. Para conectar outra conta, clique no nome da conta nessa mesma tela. Cada projeto tem a sua conta, escolhida no canto esquerdo da barra do projeto.
+
+A interface usa palavras comuns, e a dica de cada botão mostra o termo do Git:
+
+| No app | No Git |
+| --- | --- |
+| Baixar projeto | clone |
+| Salvar versão | commit |
+| Enviar para o GitHub | push |
+| Buscar novidades, Atualizar | fetch, pull |
+| Linha de trabalho | branch |
+| Juntar linhas de trabalho | merge |
+| Guardar para depois | stash |
+| Mudanças que se chocam | conflito |
+| Pedir revisão | pull request |
+
+O **Modo avançado**, na engrenagem do painel de versões, troca para os termos do Git.
+
+Como as credenciais funcionam:
+
+- As permissões pedidas são `repo` (ler e enviar projetos, inclusive privados), `workflow` (enviar mudanças em `.github/workflows`) e `offline_access` (renovar o login).
+- O git recebe o token só na hora de usar. O `~/.gitconfig` não é alterado.
+- Agentes e terminais abertos num projeto com conta usam essa conta no `git`. Para o comando `gh`, o token vai na variável `GH_TOKEN` da sessão, então **o agente consegue lê-lo**. Se não quiser isso, escolha "Nenhuma" na conta do projeto.
+- Remover uma conta apaga o token do Windows e pede ao GitHub que o cancele.
+
+### Usar o seu próprio registro no GitHub
+
+O app já vem com um Client ID. Para usar outro, por exemplo numa versão sua:
+
+1. Crie um OAuth App em [github.com/settings/applications/new](https://github.com/settings/applications/new). Em "Homepage URL" e "Authorization callback URL", `http://localhost` basta.
+2. Marque **Enable Device Flow** e copie o **Client ID**. Ele é público. Não é preciso gerar "client secret".
+3. Defina `EPM_GITHUB_CLIENT_ID` ao compilar.
+
+Organizações podem exigir que um administrador aprove o app, ou uma confirmação por SSO. O app avisa quando for o caso.
 
 ## Adicionar um agente
 
@@ -126,13 +168,36 @@ Um agente ACP recebe o servidor de mensagens sozinho. Para os demais, veja a se�
 
 ## Conversa entre agentes
 
-Cada sessão recebe um servidor MCP local com `list_agents`, `send_to_agent`, `wait_for_reply`, `reply` e `check_inbox`. Peça em português: "pergunte ao Codex CLI se ele concorda com este plano".
+Cada sessão recebe um servidor MCP local, e os agentes passam a trabalhar juntos. Peça em português: "pergunte ao Codex CLI se ele concorda com este plano". São 33 ferramentas:
+
+| Para quê | Ferramentas |
+| --- | --- |
+| Conversar | `list_agents`, `send_to_agent`, `wait_for_reply`, `reply`, `check_inbox`, `broadcast_agents`, `handoff_submit` |
+| Abrir e encerrar agentes | `list_available_agents`, `spawn_agent`, `squad_spawn`, `stop_agent` |
+| Memória compartilhada | `memory_set`, `memory_get`, `memory_search`, `memory_list`, `memory_delete` |
+| Projeto | `workspace_info`, `list_files`, `read_file`, `write_file`, `search_code`, `git_status`, `git_diff`, `git_branches` |
+| Servidores locais | `list_processes`, `kill_process` |
+| Interface | `open_file_in_editor`, `open_preview`, `open_browser`, `notify_user` |
+| Skills e prompts | `list_skills`, `get_skill`, `list_prompts` |
+
+Limites e confirmações:
 
 - O servidor escuta só em `127.0.0.1`, numa porta sorteada, e cada sessão tem um token próprio.
 - Os agentes só enxergam os da mesma aba.
-- Limites: 4 repasses por tarefa, 20 mensagens por conversa e 10 por minuto por agente.
+- 4 repasses por tarefa, 20 mensagens por conversa e 10 por minuto por agente.
+- Até 8 agentes abertos por outros agentes ao mesmo tempo, em cada projeto. Um agente aberto assim não abre outros.
+- `kill_process` só vale para servidores do projeto e sempre pede a sua permissão. Encerrar um agente que o outro não abriu e gravar na memória global também pedem.
+- `write_file` recusa a gravação se o arquivo não foi lido antes ou mudou desde a leitura.
 - Mensagens que parecem destrutivas esperam a sua confirmação. O filtro reconhece palavras e comandos comuns. Ele ajuda, mas não substitui as permissões de cada CLI.
 - O Antigravity não aceita esse servidor por sessão. Registre-o uma vez, na janela do agente.
+
+## Acesso remoto
+
+Mostra os agentes e permite mandar mensagens e pará-los pelo navegador do celular. Vem desligado. O botão fica no alto da janela.
+
+- Ligado, ele atende só neste computador. Para usar no celular, marque a opção de Wi-Fi.
+- O endereço tem um código secreto. Quem o tiver pode dar ordens aos seus agentes, então não o compartilhe.
+- **A conexão pelo Wi-Fi não é criptografada.** Use só em redes de confiança e desligue ao terminar.
 
 ## Atalhos
 
@@ -140,7 +205,11 @@ Cada sessão recebe um servidor MCP local com `list_agents`, `send_to_agent`, `w
 | --- | --- |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1` a `Ctrl+9` | trocar de aba |
 | `Ctrl+Shift+N`, `Ctrl+Shift+W` | abrir e fechar projeto |
-| `Ctrl+Shift+A` / `E` / `F` / `G` / `H` | agentes, arquivos, busca, git, histórico |
+| `Ctrl+P`, `Ctrl+K` | ir para um arquivo, comandos |
+| `Ctrl+Shift+A` | mostrar ou esconder os agentes |
+| `Ctrl+Shift+E` / `F` / `G` / `H` / `P` / `C` | arquivos, busca, versões, histórico, prompts, custos |
+| `Ctrl+Shift+B` | navegador embutido |
+| `Ctrl+,` | configurações |
 | `Ctrl+'` | terminal |
 | `Enter`, `Shift+Enter`, `Esc` no chat | enviar, pular linha, interromper |
 
@@ -148,6 +217,8 @@ Cada sessão recebe um servidor MCP local com `list_agents`, `send_to_agent`, `w
 
 - O editor colore e compara código, mas não tem IntelliSense nem depurador.
 - O chat não aceita imagens. Comandos que abrem telas próprias da CLI só existem no terminal.
+- Os custos são estimativas. O valor que vale é o da sua conta em cada serviço.
+- Trocar a conta do GitHub de um projeto não muda o `gh` das sessões já abertas. Reinicie-as.
 - Fechar uma sessão encerra tudo o que o agente iniciou, inclusive servidores e navegadores.
 - A Gemini CLI não atende contas Google gratuitas, Pro ou Ultra [desde junho de 2026](https://github.com/google-gemini/gemini-cli/discussions/27274).
 - O suporte a WSL e à Gemini CLI está escrito, mas ainda não foi testado.
@@ -161,7 +232,12 @@ src-tauri/src/
   lib.rs               Core: junta os módulos
   agents/ profiles/    detecção, linha de comando, contas
   pty/ chat/           sessões em terminal e em chat (um adaptador por protocolo)
-  bus/ git/ db/        mensagens entre agentes, git, SQLite
+  bus/ db/             mensagens entre agentes e ferramentas MCP, SQLite
+  git/ github/         versões e credenciais do git; contas, login e API do GitHub
+  projects.rs          liga cada projeto à sua conta do GitHub
+  processes.rs         portas e servidores locais
+  remote.rs            acesso remoto (a página é remote.html)
+  updates.rs           versões novas das CLIs
   workspace/           arquivos, busca, histórico
 src/
   ui/ features/ stores/   componentes, painéis, estado (types.ts é gerado)

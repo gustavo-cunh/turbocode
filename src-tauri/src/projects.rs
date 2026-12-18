@@ -156,8 +156,19 @@ impl Core {
 
     pub fn with_git<T>(&self, workspace: &str, f: impl FnOnce(&str, &[(String, String)]) -> Result<T>) -> Result<T> {
         let root = self.root(workspace)?;
-        let (_pass, env) = self.pass(self.project_account(&root)?)?;
-        f(&root, &env)
+        let account = self.project_account(&root)?;
+        let (_pass, env) = self.pass(account)?;
+        f(&root, &env).map_err(|e| self.why_refused(account, e))
+    }
+
+    /// O git só diz que a credencial foi recusada. Se o GitHub também não aceita mais o login (removido na página
+    /// dele, por exemplo), o que resolve é entrar de novo, e não escolher outra conta.
+    fn why_refused(&self, account: Option<u64>, e: anyhow::Error) -> anyhow::Error {
+        let Some(id) = account.filter(|_| e.to_string().starts_with("@AUTH|")) else { return e };
+        match self.auth.token(&self.db, id, 10).and_then(|t| api::get(&t, "/user")) {
+            Err(login) if login.to_string().starts_with("@SESSION|") => login,
+            _ => e,
+        }
     }
 
     /// Variáveis para `git` e `gh` funcionarem no terminal dos agentes com a conta do projeto. Sem conta escolhida,
@@ -312,7 +323,8 @@ impl Core {
         }
         let (_pass, env) = self.pass(Some(r.account))?;
         let args = CloneArgs { url: &url_of(&slug), dir: &dir, branch: r.branch.as_deref(), shallow: r.shallow, env: &env };
-        self.clones.run(&r.id, args, |percent| self.emit(UiEvent::Clone { id: r.id.clone(), percent }))?;
+        self.clones.run(&r.id, args, |percent| self.emit(UiEvent::Clone { id: r.id.clone(), percent }))
+            .map_err(|e| self.why_refused(Some(r.account), e))?;
         let root = dir.display().to_string();
         self.set_project_account(&root, Some(r.account))?;
         self.remember(&slug, &root)?;

@@ -20,14 +20,14 @@
     <div class="mgk-card mgk-ticks empty-card">
       <span class="mgk-tick-tr" aria-hidden="true"></span>
       <span class="mgk-tick-bl" aria-hidden="true"></span>
-      <span class="kicker">WORKSPACE ATIVO</span>
+      <span class="kicker">PROJETO ABERTO</span>
       <h2>{p.ws.name}</h2>
       <p class="muted">Inicie um agente ou abra um arquivo pela barra lateral.</p>
       <div class="row quick">
         {#each app.agents.filter((a) => app.detected[a.id]?.path) as a}
           <button class="btn" onclick={() => p.create(a.id, { beside: true })}>{a.name}</button>
         {/each}
-        <button class="btn" onclick={() => p.openPreview()}><Icon name="globe" size={13} /> Browser LIVE</button>
+        <button class="btn" onclick={() => p.openPreview()}><Icon name="globe" size={13} /> Navegador</button>
       </div>
     </div>
   </div>

@@ -54,8 +54,8 @@
   </div>
   <div class="drag" data-tauri-drag-region></div>
   <button class="win remote-btn" class:live-on={app.remoteRunning}
-    aria-label="Acesso Remoto ADE"
-    title={app.remoteRunning ? 'Acesso Remoto ONLINE' : 'Ativar Acesso Remoto ADE'}
+    aria-label="Acesso remoto"
+    title={app.remoteRunning ? 'Acesso remoto ligado' : 'Acesso remoto: usar pelo celular'}
     onclick={() => (app.remoteDialog = true)}>
     <Icon name="wifi" size={14} />
     {#if app.remoteRunning}<span class="live-dot"></span>{/if}

@@ -20,7 +20,7 @@
     </button>
   {/if}
 
-  <button class="cell" class:hot={awaiting > 0} title="Abrir Orquestrador Multi-Agente"
+  <button class="cell" class:hot={awaiting > 0} title="Ver os agentes deste projeto"
     onclick={() => { p.aiDock.open = true; p.aiDock.mode = 'orchestrator' }}>
     <span class="dot" class:working={working > 0} class:awaiting={awaiting > 0} class:idle={working === 0 && awaiting === 0}></span>
     <span class="tnum">
@@ -36,17 +36,17 @@
   <span class="grow"></span>
 
   {#if p.doc?.kind === 'file'}
-    <span class="cell tnum muted">Ln {settings.cursor.line}, Col {settings.cursor.col}</span>
+    <span class="cell tnum muted">Linha {settings.cursor.line}, coluna {settings.cursor.col}</span>
     <button class="cell tnum muted" title="Configurar indentação" onclick={() => (app.settingsDialog = true)}>
-      Spaces: {settings.tabSize}
+      Espaços: {settings.tabSize}
     </button>
     <span class="cell tnum muted">UTF-8</span>
     {#if settings.cursor.lang}<span class="cell muted lang">{settings.cursor.lang}</span>{/if}
   {/if}
 
-  <button class="cell" class:ok={settings.autoSave} title="Alternar Auto-Save"
+  <button class="cell" class:ok={settings.autoSave} title="Ligar ou desligar o salvamento automático"
     onclick={() => settings.update('autoSave', !settings.autoSave)}>
-    <span class="tnum">Auto-Save {settings.autoSave ? 'ON' : 'OFF'}</span>
+    <span class="tnum">Salvar sozinho: {settings.autoSave ? 'sim' : 'não'}</span>
   </button>
 
   <button class="cell" title="Configurações (Ctrl+,)" aria-label="Configurações" onclick={() => (app.settingsDialog = true)}>

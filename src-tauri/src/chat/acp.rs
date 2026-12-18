@@ -183,8 +183,10 @@ impl Acp {
                 let used = u["used"].as_u64().unwrap_or(0);
                 let prev = cx.state.meta.usage.used;
                 cx.meta().usage = ChatUsage { used, size: u["size"].as_u64().unwrap_or(0) };
-                if used > prev {
-                    cx.record_usage(used - prev, 0, 0.0);
+                let cost = &u["cost"];
+                let total = cost["amount"].as_f64().filter(|_| cost["currency"] == "USD");
+                if used > prev || total.is_some() {
+                    cx.record_usage(used.saturating_sub(prev), 0, total);
                 }
             }
             _ => {}

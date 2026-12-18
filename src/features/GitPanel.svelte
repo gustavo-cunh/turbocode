@@ -2,6 +2,7 @@
   import type { Project } from '../stores/app.svelte'
   import type { GitChange, GitStatus } from '../stores/types'
   import { attempt, confirm, openMenu, prompt, toast, ui, type MenuItem } from '../stores/ui.svelte'
+  import { poll } from '../stores/timing'
   import Icon from '../ui/Icon.svelte'
 
   let { p }: { p: Project } = $props()
@@ -19,8 +20,7 @@
   }
   $effect(() => {
     void refresh()
-    const t = setInterval(() => void (busy || refresh()), 3000)
-    return () => clearInterval(t)
+    return poll(() => busy || refresh(), 3000)
   })
 
   async function run(label: string, job: Promise<void>, done = '') {

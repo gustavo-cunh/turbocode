@@ -49,6 +49,8 @@ export const api = {
   },
   detachSession: (id: string) => invoke<void>('detach_session', { id }),
   sessionInput: (id: string, data: string) => invoke<void>('session_input', { id, data }),
+  /** Tarefa para um agente que pode ainda estar abrindo ou ocupado: chega quando ele puder receber. */
+  sessionTask: (id: string, text: string) => invoke<void>('session_task', { id, text }),
   resizeSession: (id: string, cols: number, rows: number) => invoke<void>('resize_session', { id, cols, rows }),
 
   setChat: (id: string, chat: boolean) => invoke<SessionInfo>('set_chat', { id, chat }),

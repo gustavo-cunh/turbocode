@@ -3,6 +3,7 @@
   import type { Snippet } from 'svelte'
   import Icon from '../../ui/Icon.svelte'
   let { id, children }: { id: string; children: Snippet } = $props()
+  // svelte-ignore state_referenced_locally
   let seen = $state(localStorage.getItem(`hint.${id}`) === '1')
 </script>
 

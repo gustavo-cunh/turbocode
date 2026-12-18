@@ -1,18 +1,23 @@
-//! Servidor HTTP de Acesso Remoto (ADE Remote Control) — controla todas as janelas, projetos e agentes
-//! pelo celular ou outro navegador na rede local, protegido por token Bearer.
+//! Acesso remoto: uma página para ver e comandar os agentes pelo celular ou por outro navegador.
+//! Desligado por padrão. Tudo, menos a página vazia, exige o código de acesso.
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Read;
-use std::net::UdpSocket;
+use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server};
 use ts_rs::TS;
 
-use crate::{Core, NewSession, StartMode, UiEvent};
+use crate::agents::launch;
+use crate::{Core, UiEvent};
+
+const PAGE: &str = include_str!("remote.html");
+const MAX_BODY: u64 = 256 * 1024;
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -25,262 +30,268 @@ pub struct RemoteStatus {
     pub lan_url: Option<String>,
 }
 
-struct ActiveRemote {
+struct Active {
     stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
     status: RemoteStatus,
 }
 
 #[derive(Default)]
-pub struct RemoteServer {
-    inner: Mutex<Option<ActiveRemote>>,
-}
+pub struct RemoteServer(Mutex<Option<Active>>);
 
 fn local_lan_ip() -> Option<String> {
+    // Nada é enviado: conectar um socket UDP só escolhe a placa de rede.
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;
     let ip = sock.local_addr().ok()?.ip();
-    if ip.is_loopback() { None } else { Some(ip.to_string()) }
+    (!ip.is_loopback()).then(|| ip.to_string())
 }
 
 impl RemoteServer {
     pub fn status(&self) -> RemoteStatus {
-        self.inner.lock().unwrap().as_ref().map_or_else(RemoteStatus::default, |a| a.status.clone())
+        self.0.lock().unwrap().as_ref().map_or_else(RemoteStatus::default, |a| a.status.clone())
     }
 
     pub fn stop(&self) {
-        if let Some(active) = self.inner.lock().unwrap().take() {
-            active.stop.store(true, Ordering::SeqCst);
+        if let Some(a) = self.0.lock().unwrap().take() {
+            a.stop.store(true, Ordering::SeqCst);
+            // Espera soltar a porta, para poder ligar de novo na mesma.
+            let _ = a.thread.join();
         }
     }
 
     pub fn start(&self, core: Arc<Core>, port: u16, lan: bool) -> Result<RemoteStatus> {
         self.stop();
-        let bind = if lan { format!("0.0.0.0:{port}") } else { format!("127.0.0.1:{port}") };
-        let server = Server::http(&bind).map_err(|e| anyhow!("não foi possível abrir porta {port}: {e}"))?;
-        let actual_port = server.server_addr().to_ip().map_or(port, |a| a.port());
-        let token: String = uuid::Uuid::new_v4().simple().to_string().chars().take(16).collect();
-        let url = format!("http://127.0.0.1:{actual_port}/?token={token}");
-        let lan_url = if lan {
-            local_lan_ip().map(|ip| format!("http://{ip}:{actual_port}/?token={token}"))
-        } else {
-            None
-        };
-        let status = RemoteStatus { running: true, port: actual_port, token: token.clone(), url, lan_url };
+        let bind = if lan { "0.0.0.0" } else { "127.0.0.1" };
+        let server = Server::http((bind, port))
+            .map_err(|_| anyhow!("A porta {port} já está em uso por outro programa. Escolha outro número."))?;
+        let port = server.server_addr().to_ip().map_or(port, |a| a.port());
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let link = |host: &str| format!("http://{host}:{port}/#token={token}");
+        let lan_url = if lan { local_lan_ip().map(|ip| link(&ip)) } else { None };
+        let status = RemoteStatus { running: true, port, token: token.clone(), url: link("127.0.0.1"), lan_url };
         let stop = Arc::new(AtomicBool::new(false));
-        let stop_bg = stop.clone();
-
-        std::thread::Builder::new().name("remote-ctrl".into()).spawn(move || {
-            while !stop_bg.load(Ordering::SeqCst) {
-                match server.recv_timeout(Duration::from_millis(250)) {
-                    Ok(Some(req)) => handle(&core, &token, req),
-                    Ok(None) => continue,
-                    Err(_) => break,
-                }
+        let stopping = stop.clone();
+        // Fraca: o servidor não pode segurar o app vivo.
+        let core = Arc::downgrade(&core);
+        let thread = std::thread::Builder::new().name("remote".into()).spawn(move || {
+            while !stopping.load(Ordering::SeqCst) {
+                let Ok(next) = server.recv_timeout(Duration::from_millis(250)) else { break };
+                let (Some(req), Some(core)) = (next, core.upgrade()) else { continue };
+                let token = token.clone();
+                // Uma thread por pedido: parar um agente pode levar segundos.
+                let _ = std::thread::Builder::new().name("remote-req".into()).spawn(move || handle(&core, &token, port, req));
             }
         })?;
-
-        *self.inner.lock().unwrap() = Some(ActiveRemote { stop, status: status.clone() });
+        *self.0.lock().unwrap() = Some(Active { stop, thread, status: status.clone() });
         Ok(status)
     }
 }
 
-fn json_resp(val: Value, code: u16) -> Response<std::io::Cursor<Vec<u8>>> {
-    let ct = Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap();
-    Response::from_string(val.to_string()).with_status_code(code).with_header(ct)
+fn header<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
+    req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
 }
 
-fn authorized(req: &Request, token: &str) -> bool {
-    req.headers()
-        .iter()
-        .find(|h| h.field.equiv("Authorization"))
-        .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
-        .is_some_and(|t| t == token)
+/// Só endereços numéricos e `localhost`. Um site que aponte o próprio domínio para cá é recusado.
+fn known_host(host: &str, port: u16) -> bool {
+    let name = host.strip_suffix(&format!(":{port}")).unwrap_or_default();
+    name == "localhost" || name.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv4())
 }
 
-fn read_json(req: &mut Request) -> Result<Value> {
-    let mut s = String::new();
-    req.as_reader().take(256 * 1024).read_to_string(&mut s)?;
-    Ok(serde_json::from_str(&s)?)
+fn reply(req: Request, code: u16, kind: &str, body: String, extra: &[(&str, &str)]) {
+    let mut r = Response::from_string(body).with_status_code(code);
+    let fixed = [("Content-Type", kind), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")];
+    for (k, v) in fixed.iter().chain(extra) {
+        r.add_header(Header::from_bytes(*k, *v).expect("cabeçalho válido"));
+    }
+    let _ = req.respond(r);
 }
 
-fn handle(core: &Core, token: &str, mut req: Request) {
-    let path = req.url().split('?').next().unwrap_or("/");
+fn reply_json(req: Request, code: u16, body: Value) {
+    reply(req, code, "application/json; charset=utf-8", body.to_string(), &[]);
+}
+
+fn handle(core: &Core, token: &str, port: u16, mut req: Request) {
+    let host = header(&req, "Host").unwrap_or_default().to_string();
+    let foreign = header(&req, "Origin").is_some_and(|o| o != format!("http://{host}"));
+    if !known_host(&host, port) || foreign {
+        return reply_json(req, 403, json!({"error": "Endereço não permitido."}));
+    }
+    let path = req.url().split('?').next().unwrap_or("/").to_string();
     if *req.method() == Method::Get && path == "/" {
-        let ct = Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
-        let _ = req.respond(Response::from_string(REMOTE_HTML).with_header(ct));
-        return;
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        let csp = format!(
+            "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        );
+        let extra = [("Content-Security-Policy", csp.as_str()), ("Referrer-Policy", "no-referrer")];
+        return reply(req, 200, "text/html; charset=utf-8", PAGE.replace("{nonce}", &nonce), &extra);
     }
-    if !authorized(&req, token) {
-        let _ = req.respond(json_resp(json!({"error": "Token inválido"}), 401));
-        return;
+    if header(&req, "Authorization").and_then(|v| v.strip_prefix("Bearer ")) != Some(token) {
+        return reply_json(req, 401, json!({"error": "Código de acesso inválido."}));
     }
-    let res: Result<Value> = match (req.method(), path) {
-        (Method::Get, "/api/state") => {
-            let workspaces = core.db.workspaces().unwrap_or_default();
-            let projects: Vec<Value> = workspaces
-                .into_iter()
-                .map(|w| {
-                    let sessions = core.sessions(&w.id).unwrap_or_default();
-                    let mem_count = core.db.list_memory(Some(&w.id), None).map_or(0, |v| v.len());
-                    json!({ "id": w.id, "name": w.name, "path": w.path, "sessions": sessions, "memoryCount": mem_count })
-                })
-                .collect();
-            let agents: Vec<Value> = core
-                .reload_agents()
-                .agents
-                .into_iter()
-                .filter(|a| crate::agents::find(&a.command).is_some())
-                .map(|a| json!({ "id": a.id, "name": a.name, "color": a.color }))
-                .collect();
-            Ok(json!({ "version": crate::updates::app_version(), "projects": projects, "agents": agents }))
-        }
-        (Method::Post, "/api/spawn") => read_json(&mut req).and_then(|b| {
-            let ws = b["workspaceId"].as_str().ok_or_else(|| anyhow!("falta workspaceId"))?.to_string();
-            let ag = b["agentId"].as_str().ok_or_else(|| anyhow!("falta agentId"))?.to_string();
-            let title = b["title"].as_str().filter(|s| !s.trim().is_empty()).map(String::from);
-            let prompt = b["prompt"].as_str().unwrap_or_default().trim().to_string();
-            let info = core.create_session(NewSession {
-                workspace_id: ws,
-                agent_id: ag,
-                profile_id: None,
-                shell: None,
-                native_id: None,
-                title,
-                chat: None,
-            })?;
-            let sid = info.record.id.clone();
-            let is_chat = info.record.chat;
-            core.start_session(&sid, StartMode::New, 120, 30)?;
-            core.emit(UiEvent::SessionCreated { session: info.clone(), open_in_grid: true });
-            if !prompt.is_empty() {
-                if is_chat {
-                    let _ = core.chat_prompt(&sid, &prompt);
-                } else {
-                    let _ = core.input(&sid, &format!("{prompt}\r"));
-                }
-            }
-            Ok(json!({ "ok": true, "session": info }))
-        }),
-        (Method::Post, "/api/prompt") => read_json(&mut req).and_then(|b| {
-            let sid = b["sessionId"].as_str().ok_or_else(|| anyhow!("falta sessionId"))?;
-            let text = b["text"].as_str().ok_or_else(|| anyhow!("falta text"))?;
-            if core.chats.is_running(sid) {
-                core.chat_prompt(sid, text)?;
-            } else {
-                core.input(sid, &format!("{text}\r"))?;
-            }
-            Ok(json!({ "ok": true }))
-        }),
-        (Method::Post, "/api/stop") => read_json(&mut req).and_then(|b| {
-            let sid = b["sessionId"].as_str().ok_or_else(|| anyhow!("falta sessionId"))?;
-            core.stop_and_wait(sid);
-            Ok(json!({ "ok": true }))
-        }),
-        (Method::Post, "/api/ui") => read_json(&mut req).and_then(|b| {
-            let ws = b["workspaceId"].as_str().unwrap_or_default().to_string();
-            let action = b["action"].as_str().ok_or_else(|| anyhow!("falta action"))?.to_string();
-            let payload = b["payload"].as_str().unwrap_or_default().to_string();
-            core.emit(UiEvent::UiAction { workspace_id: ws, action, payload });
-            Ok(json!({ "ok": true }))
-        }),
-        _ => Err(anyhow!("rota não encontrada")),
-    };
-    match res {
-        Ok(v) => {
-            let _ = req.respond(json_resp(v, 200));
-        }
-        Err(e) => {
-            let _ = req.respond(json_resp(json!({ "error": format!("{e:#}") }), 400));
-        }
+    let mut body = String::new();
+    if req.as_reader().take(MAX_BODY).read_to_string(&mut body).is_err() {
+        return reply_json(req, 400, json!({"error": "Pedido inválido."}));
+    }
+    match api(core, req.method(), &path, &serde_json::from_str(&body).unwrap_or_default()) {
+        Ok(v) => reply_json(req, 200, v),
+        Err(e) => reply_json(req, 400, json!({"error": format!("{e:#}")})),
     }
 }
 
-const REMOTE_HTML: &str = r#"<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>TurboCode Remote ADE</title>
-<style>
-  :root{--bg:#060608;--s1:#0c0c10;--s2:#111116;--bd:rgba(255,255,255,.08);--bds:rgba(255,255,255,.15);--tx:#ededf0;--tx2:#a1a1aa;--tx3:#63636e;--red:#e11d2e;--ok:#3fb950;--warn:#e3a008;--down:#f85149}
-  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:16px;max-width:860px;margin-inline:auto}
-  .kicker{font:10.5px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--tx3)}
-  h1{margin:4px 0 14px;font-size:18px;letter-spacing:-.02em}
-  .card{background:var(--s1);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
-  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  input,select,textarea{width:100%;background:var(--s2);color:var(--tx);border:1px solid var(--bds);border-radius:8px;padding:8px 10px;font:inherit}
-  button{background:var(--s2);color:var(--tx);border:1px solid var(--bds);border-radius:8px;padding:7px 12px;cursor:pointer;font:600 12px inherit}
-  button.primary{background:var(--red);border-color:var(--red);color:#fff}
-  button.danger{border-color:rgba(248,81,73,.4);color:var(--down);background:rgba(248,81,73,.1)}
-  .pill{font:10px ui-monospace,Consolas,monospace;text-transform:uppercase;padding:2px 8px;border-radius:999px;border:1px solid var(--bds);color:var(--tx2)}
-  .pill.working{color:var(--ok);border-color:rgba(63,185,80,.4)} .pill.awaiting{color:var(--warn);border-color:rgba(227,160,8,.4)}
-  .sess{border-top:1px solid var(--bd);padding:10px 0;display:grid;gap:8px}
-</style>
-</head>
-<body>
-  <div class="kicker">TURBOCODE ADE · REMOTE CONTROL</div>
-  <h1>Controle Remoto de Agentes e Janelas</h1>
-  <div id="auth" class="card" style="display:none">
-    <div class="kicker">AUTENTICAÇÃO</div>
-    <p style="color:var(--tx2)">Cole o token exibido no TurboCode:</p>
-    <div class="row"><input id="tok" placeholder="Token de acesso" /><button class="primary" onclick="saveTok()">Conectar</button></div>
-  </div>
-  <div id="app"></div>
-<script>
-let token = new URLSearchParams(location.search).get('token') || localStorage.getItem('tc_remote_token') || '';
-if (token) localStorage.setItem('tc_remote_token', token);
-async function req(url, body) {
-  const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-  if (r.status === 401) { document.getElementById('auth').style.display = 'block'; throw new Error('401'); }
-  return r.json();
+fn api(core: &Core, method: &Method, path: &str, body: &Value) -> Result<Value> {
+    let s = |k: &str| body[k].as_str().filter(|v| !v.trim().is_empty()).ok_or_else(|| anyhow!("falta {k}"));
+    match (method, path) {
+        (Method::Get, "/api/state") => state(core),
+        (Method::Post, "/api/spawn") => {
+            let (ws, agent) = (s("workspaceId")?, s("agentId")?);
+            core.root(ws)?;
+            ensure!(agent != launch::TERMINAL, "pelo acesso remoto só dá para abrir agentes");
+            let info = core.launch_agent(ws, agent, None)?;
+            if let Ok(prompt) = s("prompt") {
+                core.user_task(&info.record.id, prompt)?;
+            }
+            Ok(json!({"ok": true}))
+        }
+        (Method::Post, "/api/prompt") => {
+            core.user_task(agent_session(core, s("sessionId")?)?, s("text")?)?;
+            Ok(json!({"ok": true}))
+        }
+        (Method::Post, "/api/stop") => {
+            core.stop_and_wait(agent_session(core, s("sessionId")?)?);
+            Ok(json!({"ok": true}))
+        }
+        (Method::Post, "/api/focus") => {
+            let ws = s("workspaceId")?;
+            core.root(ws)?;
+            core.emit(UiEvent::UiAction { workspace_id: ws.into(), action: "focusWorkspace".into(), payload: ws.into() });
+            Ok(json!({"ok": true}))
+        }
+        _ => Err(anyhow!("rota não encontrada")),
+    }
 }
-function saveTok(){ token = document.getElementById('tok').value.trim(); localStorage.setItem('tc_remote_token', token); document.getElementById('auth').style.display='none'; load(); }
-async function spawn(wsId){
-  const ag = document.getElementById('ag-'+wsId).value;
-  const prompt = document.getElementById('pr-'+wsId).value.trim();
-  await req('/api/spawn', { workspaceId: wsId, agentId: ag, prompt });
-  document.getElementById('pr-'+wsId).value = '';
-  load();
+
+/// O acesso remoto fala com agentes, não com terminais: um terminal executaria qualquer comando.
+fn agent_session<'a>(core: &Core, id: &'a str) -> Result<&'a str> {
+    let rec = core.db.session(id)?.ok_or_else(|| anyhow!("este agente não existe mais"))?;
+    ensure!(rec.agent_id != launch::TERMINAL, "pelo acesso remoto só dá para falar com agentes");
+    Ok(id)
 }
-async function send(sid){
-  const el = document.getElementById('in-'+sid);
-  if (!el.value.trim()) return;
-  await req('/api/prompt', { sessionId: sid, text: el.value.trim() });
-  el.value = '';
-  load();
+
+fn state(core: &Core) -> Result<Value> {
+    let mut projects = vec![];
+    for w in core.db.workspaces()? {
+        let sessions = core.sessions(&w.id)?;
+        let sessions: Vec<Value> = sessions
+            .into_iter()
+            .filter(|s| s.record.agent_id != launch::TERMINAL)
+            .map(|s| json!({"id": s.record.id, "title": s.record.title, "status": s.status}))
+            .collect();
+        projects.push(json!({"id": w.id, "name": w.name, "sessions": sessions}));
+    }
+    let agents = core.catalog.read().unwrap().agents.clone();
+    let agents: Vec<Value> = agents
+        .into_iter()
+        .filter(|a| crate::agents::find(&a.command).is_some())
+        .map(|a| json!({"id": a.id, "name": a.name}))
+        .collect();
+    Ok(json!({"projects": projects, "agents": agents}))
 }
-async function stop(sid){ await req('/api/stop', { sessionId: sid }); load(); }
-async function focusWs(wsId){ await req('/api/ui', { workspaceId: wsId, action: 'focusWorkspace', payload: wsId }); }
-async function load(){
-  if (!token) { document.getElementById('auth').style.display = 'block'; return; }
-  const data = await req('/api/state');
-  const opts = data.agents.map(a => `<option value="${a.id}">${a.name}</option>`).join('');
-  document.getElementById('app').innerHTML = data.projects.map(p => `
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:10px">
-        <div><div class="kicker">PROJETO · ${p.memoryCount} MEMÓRIAS</div><strong>${p.name}</strong></div>
-        <button onclick="focusWs('${p.id}')">Focar Janela</button>
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <select id="ag-${p.id}" style="width:auto">${opts}</select>
-        <input id="pr-${p.id}" style="flex:1" placeholder="Disparar novo agente com tarefa..." />
-        <button class="primary" onclick="spawn('${p.id}')">Disparar</button>
-      </div>
-      ${p.sessions.filter(s => s.agentId !== 'terminal').map(s => `
-        <div class="sess">
-          <div class="row" style="justify-content:space-between">
-            <strong>${s.title}</strong>
-            <div class="row"><span class="pill ${s.status}">${s.status}</span><button class="danger" onclick="stop('${s.id}')">Parar</button></div>
-          </div>
-          <div class="row">
-            <input id="in-${s.id}" style="flex:1" placeholder="Enviar mensagem para ${s.title}..." onkeydown="if(event.key==='Enter')send('${s.id}')" />
-            <button onclick="send('${s.id}')">Enviar</button>
-          </div>
-        </div>
-      `).join('') || '<p style="color:var(--tx3);margin:0">Nenhum agente aberto neste projeto.</p>'}
-    </div>
-  `).join('') || '<p style="color:var(--tx3)">Nenhum projeto aberto.</p>';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::{SessionRecord, Workspace};
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    #[derive(Default)]
+    struct Screen(Mutex<Vec<UiEvent>>);
+    impl crate::Ui for Screen {
+        fn emit(&self, e: UiEvent) {
+            self.0.lock().unwrap().push(e);
+        }
+    }
+
+    /// Pedido cru, para controlar cada cabeçalho. Devolve o código e o resto da resposta.
+    fn ask(port: u16, line: &str, host: &str, extra: &str, body: &str) -> (u16, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "{line} HTTP/1.0\r\nHost: {host}\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        (out.split(' ').nth(1).unwrap().parse().unwrap(), out)
+    }
+
+    #[test]
+    fn acesso_remoto_de_ponta_a_ponta() {
+        let dir = tempfile::tempdir().unwrap();
+        let screen = Arc::new(Screen::default());
+        let core = Core::start(dir.path().join("dados"), screen.clone()).unwrap();
+        let evil = "<img src=x onerror=alert(1)>";
+        core.db
+            .add_workspace(&Workspace { id: "w".into(), path: dir.path().display().to_string(), name: evil.into(), ui_state: "{}".into() })
+            .unwrap();
+        for (id, agent) in [("s", "claude"), ("t", launch::TERMINAL)] {
+            core.db
+                .save_session(&SessionRecord {
+                    id: id.into(), workspace_id: "w".into(), agent_id: agent.into(), profile_id: None, shell: "powershell".into(),
+                    title: evil.into(), native_id: None, created_at: 0, chat: true,
+                })
+                .unwrap();
+        }
+        let st = core.remote.start(core.clone(), 0, false).unwrap();
+        let (port, host) = (st.port, format!("127.0.0.1:{}", st.port));
+        let auth = format!("Authorization: Bearer {}\r\n", st.token);
+        assert!(st.lan_url.is_none() && st.url.ends_with(&format!("/#token={}", st.token)), "o código não vai ao servidor no endereço");
+
+        // A página sai sem dados e sem aceitar scripts de fora.
+        let (code, page) = ask(port, "GET /", &host, "", "");
+        assert_eq!(code, 200);
+        assert!(page.contains("script-src 'nonce-") && !page.contains(evil) && !page.contains(&st.token) && !page.contains("{nonce}"));
+        assert!(!PAGE.contains("innerHTML") && !PAGE.contains("onclick="));
+
+        // Sem código, com código errado, por outro domínio ou a partir de outro site: nada.
+        assert_eq!(ask(port, "GET /api/state", &host, "", "").0, 401);
+        assert_eq!(ask(port, "GET /api/state", &host, "Authorization: Bearer x\r\n", "").0, 401);
+        assert_eq!(ask(port, "GET /api/state", &format!("site.com:{port}"), &auth, "").0, 403);
+        assert_eq!(ask(port, "GET /api/state", &host, &format!("{auth}Origin: http://site.com\r\n"), "").0, 403);
+
+        let (code, body) = ask(port, "GET /api/state", &host, &format!("{auth}Origin: http://{host}\r\n"), "");
+        assert_eq!(code, 200);
+        let data: Value = serde_json::from_str(body.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(data["projects"][0]["sessions"].as_array().unwrap().len(), 1, "terminais não aparecem");
+        assert!(data["projects"][0].get("path").is_none());
+
+        let post = |path: &str, body: Value| ask(port, &format!("POST {path}"), &host, &auth, &body.to_string());
+        assert!(post("/api/prompt", json!({"sessionId": "s", "text": "oi"})).1.contains("não está em execução"));
+        assert!(post("/api/prompt", json!({"sessionId": "t", "text": "del *"})).1.contains("só dá para falar com agentes"));
+        assert_eq!(post("/api/spawn", json!({"workspaceId": "w", "agentId": "terminal"})).0, 400);
+        assert_eq!(post("/api/focus", json!({"workspaceId": "outro"})).0, 400);
+        assert_eq!(post("/api/focus", json!({"workspaceId": "w"})).0, 200);
+        assert_eq!(screen.0.lock().unwrap().len(), 1);
+
+        // Pasta em que o usuário não disse confiar: o agente não abre e não sobra sessão morta.
+        let before = core.db.sessions("w").unwrap().len();
+        let err = core.start_session("s", crate::StartMode::New, 80, 24).unwrap_err().to_string();
+        assert!(err.contains("confia nesta pasta"), "{err}");
+        assert!(core.launch_agent("w", "claude", None).is_err());
+        assert_eq!(core.db.sessions("w").unwrap().len(), before);
+
+        // Desligar solta a porta na hora, e o código muda a cada vez.
+        let again = core.remote.start(core.clone(), port, false).unwrap();
+        assert!(again.port == port && again.token != st.token);
+        core.remote.stop();
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err() && !core.remote.status().running);
+    }
+
+    #[test]
+    fn enderecos_aceitos() {
+        for ok in ["127.0.0.1:37", "localhost:37", "192.168.0.5:37"] {
+            assert!(known_host(ok, 37), "{ok}");
+        }
+        for bad in ["", "localhost", "127.0.0.1:38", "site.com:37", "127.0.0.1.nip.io:37"] {
+            assert!(!known_host(bad, 37), "{bad}");
+        }
+    }
 }
-load(); setInterval(() => token && load().catch(()=>{}), 4000);
-</script>
-</body>
-</html>"#;

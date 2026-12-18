@@ -12,7 +12,7 @@
   <dialog use:modal onclose={close} aria-label="Configurações do TurboCode">
     <div class="top">
       <div class="grow">
-        <div class="kicker">PREFERÊNCIAS DA IDE</div>
+        <div class="kicker">PREFERÊNCIAS</div>
         <h2>Configurações</h2>
       </div>
       <button class="ib" aria-label="Fechar" onclick={close}><Icon name="close" /></button>
@@ -29,10 +29,10 @@
 
       <div class="mgk-card row-opt">
         <div class="grow">
-          <strong>Auto-Save</strong>
-          <p class="muted">Salva automaticamente após parar de digitar (0.9s).</p>
+          <strong>Salvamento automático</strong>
+          <p class="muted">Salva sozinho quando você para de digitar ou troca de arquivo.</p>
         </div>
-        <button class="switch" class:on={settings.autoSave} role="switch" aria-checked={settings.autoSave} aria-label="Alternar Auto-Save"
+        <button class="switch" class:on={settings.autoSave} role="switch" aria-checked={settings.autoSave} aria-label="Salvamento automático"
           onclick={() => settings.update('autoSave', !settings.autoSave)}><span></span></button>
       </div>
 
@@ -48,8 +48,8 @@
 
       <div class="mgk-card row-opt">
         <div class="grow">
-          <strong>Indentação (Tab Size)</strong>
-          <p class="muted">Número de espaços por tabulação.</p>
+          <strong>Recuo do código</strong>
+          <p class="muted">Quantos espaços a tecla Tab vale.</p>
         </div>
         <select class="field ctl tnum" value={settings.tabSize} onchange={(e) => settings.update('tabSize', Number(e.currentTarget.value))}>
           <option value={2}>2 espaços</option>
@@ -59,10 +59,10 @@
 
       <div class="mgk-card row-opt">
         <div class="grow">
-          <strong>Quebra de linha (Word Wrap)</strong>
-          <p class="muted">Quebra linhas longas dentro da largura do painel.</p>
+          <strong>Quebrar linhas longas</strong>
+          <p class="muted">Continua na linha de baixo em vez de sair da tela.</p>
         </div>
-        <button class="switch" class:on={settings.wordWrap === 'on'} role="switch" aria-checked={settings.wordWrap === 'on'} aria-label="Alternar Word Wrap"
+        <button class="switch" class:on={settings.wordWrap === 'on'} role="switch" aria-checked={settings.wordWrap === 'on'} aria-label="Quebrar linhas longas"
           onclick={() => settings.update('wordWrap', settings.wordWrap === 'on' ? 'off' : 'on')}><span></span></button>
       </div>
 

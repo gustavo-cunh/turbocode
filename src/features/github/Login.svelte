@@ -62,11 +62,11 @@
   <form onsubmit={saveId}>
     <div>
       <h3>Antes do primeiro login</h3>
-      <p class="muted">O GitHub pede que o EditorProMax seja registrado. É gratuito, feito uma vez só e leva uns dois minutos.</p>
+      <p class="muted">O GitHub pede que o TurboCode seja registrado. É gratuito, feito uma vez só e leva uns dois minutos.</p>
     </div>
     <ol>
       <li>Abra a página de registro no GitHub: <button type="button" class="link" onclick={() => openUrl('https://github.com/settings/applications/new')}>abrir a página</button></li>
-      <li>Em "Application name" escreva <b>EditorProMax</b>. Em "Homepage URL" e "Authorization callback URL" escreva <b>http://localhost</b>.</li>
+      <li>Em "Application name" escreva <b>TurboCode</b>. Em "Homepage URL" e "Authorization callback URL" escreva <b>http://localhost</b>.</li>
       <li>Marque <b>Enable Device Flow</b> e clique em "Register application".</li>
       <li>Copie o <b>Client ID</b> que aparece e cole aqui. Ele é público; não copie nenhum "client secret".</li>
     </ol>
@@ -80,7 +80,7 @@
   <div class="stack">
     <div>
       <h3>Entrar com o GitHub</h3>
-      <p class="muted">Você confirma o login na página do próprio GitHub. O EditorProMax nunca vê sua senha.</p>
+      <p class="muted">Você confirma o login na página do próprio GitHub. O TurboCode nunca vê sua senha.</p>
     </div>
     {#if code}
       <p>1. Copie este código:</p>

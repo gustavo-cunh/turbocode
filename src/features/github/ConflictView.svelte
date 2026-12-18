@@ -3,6 +3,7 @@
   import type { ConflictFile, Conflicts, GitDiff } from '../../stores/types'
   import { plural, sides, tip, w } from '../../stores/text.svelte'
   import { confirm } from '../../stores/ui.svelte'
+  import { poll } from '../../stores/timing'
   import Icon from '../../ui/Icon.svelte'
   import DiffView from '../DiffView.svelte'
 
@@ -40,8 +41,7 @@
   }
   $effect(() => {
     void load()
-    const t = setInterval(() => void (p.busy || load()), 3000)
-    return () => clearInterval(t)
+    return poll(() => p.busy || load(), 3000)
   })
 
   async function resolve(f: ConflictFile, how: 'mine' | 'other' | 'manual', label: string) {
@@ -114,7 +114,7 @@
           {/if}
         </div>
         <div class="heads"><span>{names.mine}</span><span>{names.other}</span></div>
-        {#if diff}{#key diff}<DiffView path={f.path} {diff} before={names.mine} after={names.other} />{/key}
+        {#if diff}{#key diff}<DiffView path={f.path} {diff} before={names.mine} after={names.other} columns />{/key}
         {:else}<p class="empty">Não dá para mostrar este arquivo lado a lado, mas você pode escolher um dos lados.</p>{/if}
       {:else if files.length}
         <p class="empty">Está tudo resolvido: clique em Concluir.</p>

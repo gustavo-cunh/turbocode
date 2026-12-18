@@ -3,6 +3,7 @@
   import { api } from '../stores/api'
   import type { ProcessInfo } from '../stores/types'
   import { attempt, confirm, toast } from '../stores/ui.svelte'
+  import { poll } from '../stores/timing'
   import Icon from '../ui/Icon.svelte'
 
   let { p }: { p: Project } = $props()
@@ -22,20 +23,19 @@
   $effect(() => {
     void p.ws.id
     void refresh()
-    const t = setInterval(() => void refresh(), 4000)
-    return () => clearInterval(t)
+    return poll(refresh, 4000)
   })
 
   async function stop(pr: ProcessInfo) {
     const ok = await confirm(
-      `Parar ${pr.name} (PID ${pr.pid})?`,
-      pr.port ? `O servidor na porta :${pr.port} e seus subprocessos serão encerrados.` : 'O processo e seus subprocessos serão encerrados.',
-      'Parar processo',
+      `Parar ${pr.name}?`,
+      pr.port ? `O programa que atende em localhost:${pr.port}, e tudo o que ele abriu, será encerrado.` : 'O programa e tudo o que ele abriu será encerrado.',
+      'Parar programa',
       true,
     )
     if (!ok) return
     if ((await attempt(api.killProcess(pr.pid).then(() => true))) === true) {
-      toast(`Processo ${pr.pid} encerrado.`)
+      toast(`${pr.name} foi encerrado.`)
       await refresh()
     }
   }
@@ -43,11 +43,11 @@
 
 <div class="bar">
   <label class="chk">
-    <input type="checkbox" bind:checked={onlyProject} /> Só processos deste projeto
+    <input type="checkbox" bind:checked={onlyProject} /> Só os deste projeto
   </label>
   <span class="grow"></span>
   <span class="kicker tnum">{shown.length} ativos</span>
-  <button class="ib" aria-label="Atualizar processos" title="Atualizar" onclick={refresh}><Icon name="refresh" size={14} /></button>
+  <button class="ib" aria-label="Atualizar lista" title="Atualizar" onclick={refresh}><Icon name="refresh" size={14} /></button>
 </div>
 
 <div class="scroll">
@@ -56,9 +56,9 @@
       <thead>
         <tr>
           <th class="kicker">Porta</th>
-          <th class="kicker">Processo</th>
+          <th class="kicker">Programa</th>
           <th class="kicker">PID</th>
-          <th class="kicker">RAM</th>
+          <th class="kicker">Memória</th>
           <th class="kicker">Comando</th>
           <th></th>
         </tr>
@@ -82,8 +82,8 @@
             <td class="cmd ell" title={pr.command}>{pr.command}</td>
             <td class="acts">
               {#if pr.port}
-                <button class="btn tiny" title="Abrir no Preview integrado" onclick={() => p.openPreview(`http://localhost:${pr.port}`)}>
-                  Preview
+                <button class="btn tiny" title="Abrir no navegador integrado" onclick={() => p.openPreview(`http://localhost:${pr.port}`)}>
+                  Abrir
                 </button>
               {/if}
               <button class="btn danger tiny" onclick={() => stop(pr)}>Parar</button>
@@ -93,9 +93,9 @@
       </tbody>
     </table>
   {:else if loading}
-    <p class="empty">Verificando portas e processos em execução…</p>
+    <p class="empty">Procurando servidores…</p>
   {:else}
-    <p class="empty">Nenhum servidor ou porta local em execução detectado.</p>
+    <p class="empty">Nenhum servidor rodando. Quando você ou um agente iniciar um site ou API, ele aparece aqui.</p>
   {/if}
 </div>
 

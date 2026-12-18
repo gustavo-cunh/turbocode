@@ -67,7 +67,7 @@
     <button class="ib" aria-label="Nova sessão de IA" title="Nova sessão de IA" onclick={newAgentMenu}>
       <Icon name="plus" size={15} />
     </button>
-    <button class="ib" class:on={showOrch} aria-label="Orquestrador Multi-Agente" title="Orquestrador (disparar e gerenciar agentes)"
+    <button class="ib" class:on={showOrch} aria-label="Vários agentes" title="Abrir e acompanhar vários agentes"
       onclick={() => (p.aiDock.mode = showOrch && active ? 'session' : 'orchestrator')}>
       <Icon name="server" size={14} />
     </button>

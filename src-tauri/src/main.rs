@@ -11,7 +11,7 @@ use core_lib::git::{self, GitBranches, GitDiff, GitStatus};
 use core_lib::github::api::{NewRepo, PullRequest, Repo, RepoPage};
 use core_lib::github::auth::LoginCode;
 use core_lib::github::{self, GhAccount};
-use core_lib::processes::{self, ProcessInfo};
+use core_lib::processes::ProcessInfo;
 use core_lib::profiles::{self, Profile};
 use core_lib::projects::{self, CloneRequest, GhState, ProjectState, PullsView};
 use core_lib::remote::RemoteStatus;
@@ -227,6 +227,11 @@ fn chat_prompt(app: App, id: String, text: String) -> Res<()> {
 }
 
 #[tauri::command]
+fn session_task(app: App, id: String, text: String) -> Res<()> {
+    app.user_task(&id, &text).map_err(e)
+}
+
+#[tauri::command]
 fn chat_unqueue(app: App, id: String, index: usize) -> Res<()> {
     app.chats.unqueue(&id, index).map_err(e)
 }
@@ -403,16 +408,13 @@ fn delete_prompt(app: App, id: String) -> Res<()> {
 #[tauri::command]
 async fn list_processes(app: App<'_>, workspace_id: Option<String>) -> Res<Vec<ProcessInfo>> {
     let core = app.inner().clone();
-    bg(move || {
-        let ws: Vec<(String, String)> = core.db.workspaces()?.into_iter().map(|w| (w.id, w.path)).collect();
-        processes::list_processes(&ws, workspace_id.as_deref())
-    })
-    .await
+    bg(move || core.processes(workspace_id.as_deref())).await
 }
 
 #[tauri::command]
-async fn kill_process(pid: u32) -> Res<()> {
-    bg(move || processes::kill_process(pid)).await
+async fn kill_process(app: App<'_>, pid: u32) -> Res<()> {
+    let core = app.inner().clone();
+    bg(move || core.kill_process(pid)).await
 }
 
 #[tauri::command]
@@ -515,7 +517,7 @@ fn main() {
             list_profiles, create_profile, update_profile, remove_profile, set_active_profile,
             sessions, create_session, start_session, rename_session, switch_session_profile, stop_session,
             remove_session, attach_session, detach_session, session_input, resize_session,
-            set_chat, chat_state, chat_prompt, chat_unqueue, chat_interrupt, chat_answer, chat_option,
+            set_chat, chat_state, chat_prompt, chat_unqueue, session_task, chat_interrupt, chat_answer, chat_option,
             bus_log, resolve_confirm, history, conversation,
             list_dir, list_all_files, read_file, write_file, stat_files, create_entry, rename_entry, recycle_entry, search_files,
             git_status, git_init, git_stage, git_unstage, git_discard, git_commit, git_diff, git_branches,

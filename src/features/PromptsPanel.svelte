@@ -118,6 +118,14 @@
     if (!existing['AGENTS.md']) {
       return toast('Crie o arquivo AGENTS.md primeiro para sincronizar.', true)
     }
+    const lost = ['CLAUDE.md', 'GEMINI.md'].filter((f) => existing[f])
+    const sure = !lost.length || (await confirm(
+      `Substituir ${lost.join(' e ')}?`,
+      `O que está escrito em ${lost.join(' e ')} será trocado pelo conteúdo de AGENTS.md.`,
+      'Substituir',
+      true,
+    ))
+    if (!sure) return
     const content = await attempt(p.fs.read('AGENTS.md'))
     if (!content) return
     await attempt(p.fs.write('CLAUDE.md', content.text, null))
@@ -129,7 +137,7 @@
 </script>
 
 <div class="panel-head">
-  <span class="grow">Prompts & Instruções</span>
+  <span class="grow">Textos prontos e instruções</span>
   {#if tab === 'prompts'}
     <button class="ib" aria-label="Novo prompt" title="Novo prompt" onclick={startNew}><Icon name="plus" size={15} /></button>
   {:else}
@@ -138,7 +146,7 @@
 </div>
 
 <div class="subtabs" role="tablist">
-  <button role="tab" aria-selected={tab === 'prompts'} class:on={tab === 'prompts'} onclick={() => (tab = 'prompts')}>Prompts</button>
+  <button role="tab" aria-selected={tab === 'prompts'} class:on={tab === 'prompts'} onclick={() => (tab = 'prompts')}>Textos prontos</button>
   <button role="tab" aria-selected={tab === 'instructions'} class:on={tab === 'instructions'} onclick={() => (tab = 'instructions')}>Instruções</button>
 </div>
 
@@ -216,7 +224,7 @@
     {/each}
 
     <div class="mgk-card sync-box">
-      <div class="kicker">Compartilhamento</div>
+      <div class="kicker">Copiar para todos</div>
       <p class="muted desc">Replicar o conteúdo de <code>AGENTS.md</code> para <code>CLAUDE.md</code> e <code>GEMINI.md</code>.</p>
       <button class="btn" disabled={!existing['AGENTS.md']} onclick={syncFromAgentsMd}>Sincronizar AGENTS.md → Todos</button>
     </div>
@@ -244,7 +252,7 @@
   .chk input { accent-color: var(--blood-500); }
   .card, .inst, .sync-box { padding: 10px; display: grid; gap: 6px; }
   .preview {
-    font-size: 12px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    font-size: 12px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical;
     overflow: hidden; white-space: pre-wrap;
   }
   .acts { margin-top: 2px; }

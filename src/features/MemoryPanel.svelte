@@ -44,7 +44,7 @@
       }),
     )
     editor = null
-    toast('Memória compartilhada salva.')
+    toast('Anotação salva.')
     await load()
   }
 
@@ -65,25 +65,25 @@
 </script>
 
 <div class="panel-head">
-  <span class="grow">Memória Compartilhada</span>
+  <span class="grow">Memória compartilhada</span>
   <button class="ib" aria-label="Atualizar" title="Atualizar" onclick={load}><Icon name="refresh" size={14} /></button>
   <button class="ib" aria-label="Nova memória" title="Nova memória" onclick={startNew}><Icon name="plus" size={15} /></button>
 </div>
 
 <div class="scroll body">
   <p class="muted intro">
-    Persistida entre sessões e acessível por todos os agentes via MCP (<code>memory_get</code>, <code>memory_set</code>, <code>memory_search</code>).
+    Decisões e fatos que todos os agentes podem consultar, mesmo em conversas novas. Eles também anotam aqui.
   </p>
 
-  <input class="field" bind:value={query} placeholder="Buscar por chave, tag ou conteúdo..." aria-label="Buscar memória" />
+  <input class="field" bind:value={query} placeholder="Buscar na memória" aria-label="Buscar memória" />
 
   {#if editor}
     <form class="mgk-card form" onsubmit={save}>
-      <div class="kicker">Entrada de Memória</div>
-      <input class="field" bind:value={editor.key} placeholder="Chave (ex: decisao-db, arquitetura)" required />
-      <input class="field" bind:value={editor.tags} placeholder="Tags (ex: backend, auth, api)" />
-      <textarea class="field" rows="4" bind:value={editor.content} placeholder="Fato, decisão técnica, convenção ou contexto persistente..." required></textarea>
-      <label class="chk"><input type="checkbox" bind:checked={editor.global} /> Compartilhar entre todos os projetos (Global)</label>
+      <div class="kicker">Anotação</div>
+      <input class="field" bind:value={editor.key} placeholder="Nome curto (ex.: banco-de-dados)" required />
+      <input class="field" bind:value={editor.tags} placeholder="Etiquetas, separadas por vírgula (opcional)" />
+      <textarea class="field" rows="4" bind:value={editor.content} placeholder="O que os agentes devem lembrar" required></textarea>
+      <label class="chk"><input type="checkbox" bind:checked={editor.global} /> Valer para todos os projetos</label>
       <div class="row end">
         <button type="button" class="btn" onclick={() => (editor = null)}>Cancelar</button>
         <button type="submit" class="btn primary">Salvar</button>
@@ -97,7 +97,7 @@
       <span class="mgk-tick-bl" aria-hidden="true"></span>
       <div class="row">
         <strong class="ell grow key">{m.key}</strong>
-        <span class="pill">{m.workspaceId ? 'Projeto' : 'Global'}</span>
+        <span class="pill">{m.workspaceId ? 'Este projeto' : 'Todos os projetos'}</span>
       </div>
       <p class="content">{m.content}</p>
       <div class="row foot">
@@ -118,7 +118,6 @@
 <style>
   .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .intro { font-size: 12px; }
-  code { font-family: var(--font-mono); font-size: 11px; color: var(--blood-400); }
   .form { padding: 10px; display: grid; gap: 8px; border-color: var(--blood-500); }
   .form textarea { resize: vertical; }
   .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }

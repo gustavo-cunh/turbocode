@@ -164,7 +164,8 @@ pub struct Answer {
 pub struct UsageDelta {
     pub input_tokens: u64,
     pub output_tokens: u64,
-    pub cost_usd: f64,
+    /// Gasto da conversa inteira até aqui, quando a CLI informa. Não é o desta resposta.
+    pub total_cost_usd: Option<f64>,
 }
 
 /// Entregue aos adaptadores a cada chamada. Junta o que mudou, o que enviar à CLI e o id da conversa.
@@ -189,9 +190,9 @@ impl Cx {
         &mut self.state.meta
     }
 
-    pub fn record_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
-        if input_tokens > 0 || output_tokens > 0 || cost_usd > 0.0 {
-            self.usage_events.push(UsageDelta { input_tokens, output_tokens, cost_usd });
+    pub fn record_usage(&mut self, input_tokens: u64, output_tokens: u64, total_cost_usd: Option<f64>) {
+        if input_tokens > 0 || output_tokens > 0 || total_cost_usd.is_some() {
+            self.usage_events.push(UsageDelta { input_tokens, output_tokens, total_cost_usd });
         }
     }
 

@@ -86,7 +86,7 @@
 
   async function installBuiltin(c: Omit<SkillItem, 'enabled' | 'installedAt'>) {
     await attempt(api.saveSkill({ ...c, enabled: true, installedAt: Date.now() }))
-    toast(`Skill "${c.name}" instalada e disponível via MCP.`)
+    toast(`Habilidade "${c.name}" instalada. Os agentes já podem usá-la.`)
     await load()
   }
 
@@ -96,7 +96,7 @@
   }
 
   async function remove(s: SkillItem) {
-    if (!(await confirm(`Desinstalar "${s.name}"?`, 'Os agentes deixarão de enxergar esta skill via MCP.', 'Desinstalar', true))) return
+    if (!(await confirm(`Desinstalar "${s.name}"?`, 'Os agentes deixarão de usar esta habilidade.', 'Desinstalar', true))) return
     await attempt(api.deleteSkill(s.id))
     await load()
   }
@@ -118,43 +118,43 @@
       }),
     )
     creating = null
-    toast('Skill personalizada criada e ativada.')
+    toast('Habilidade criada e ativada.')
     tab = 'installed'
     await load()
   }
 
   async function applyToAgent(s: { name: string; instructions: string }) {
-    const ok = await p.sendPromptToActive(`[Aplicar Skill: ${s.name}]\n${s.instructions}`)
-    if (ok) toast(`Skill "${s.name}" enviada à IA ativa.`)
+    const ok = await p.sendPromptToActive(`[Aplicar habilidade: ${s.name}]\n${s.instructions}`)
+    if (ok) toast(`Habilidade "${s.name}" enviada à IA ativa.`)
     else {
       await navigator.clipboard.writeText(s.instructions)
-      toast('Instruções da skill copiadas.')
+      toast('Instruções copiadas.')
     }
   }
 </script>
 
 <div class="panel-head">
-  <span class="grow">Marketplace de Skills</span>
-  <button class="ib" aria-label="Criar skill personalizada" title="Criar skill personalizada"
+  <span class="grow">Habilidades dos agentes</span>
+  <button class="ib" aria-label="Criar habilidade" title="Criar habilidade"
     onclick={() => (creating = { name: '', category: '', description: '', instructions: '' })}>
     <Icon name="plus" size={15} />
   </button>
 </div>
 
 <div class="subtabs" role="tablist">
-  <button role="tab" aria-selected={tab === 'market'} class:on={tab === 'market'} onclick={() => (tab = 'market')}>Marketplace</button>
+  <button role="tab" aria-selected={tab === 'market'} class:on={tab === 'market'} onclick={() => (tab = 'market')}>Catálogo</button>
   <button role="tab" aria-selected={tab === 'installed'} class:on={tab === 'installed'} onclick={() => (tab = 'installed')}>
     Instaladas ({installed.length})
   </button>
 </div>
 
 <div class="scroll body">
-  <input class="field" bind:value={query} placeholder="Buscar skills por nome ou categoria..." aria-label="Buscar skills" />
+  <input class="field" bind:value={query} placeholder="Buscar por nome ou categoria" aria-label="Buscar habilidades" />
 
   {#if creating}
     <form class="mgk-card form" onsubmit={saveCustom}>
-      <div class="kicker">Nova Skill Personalizada</div>
-      <input class="field" bind:value={creating.name} placeholder="Nome da skill" required />
+      <div class="kicker">Nova habilidade</div>
+      <input class="field" bind:value={creating.name} placeholder="Nome da habilidade" required />
       <input class="field" bind:value={creating.category} placeholder="Categoria (ex: Frontend, DevOps)" />
       <input class="field" bind:value={creating.description} placeholder="Descrição curta" />
       <textarea class="field" rows="4" bind:value={creating.instructions} placeholder="Instruções que os agentes devem seguir..." required></textarea>
@@ -202,7 +202,7 @@
         </div>
       </article>
     {:else}
-      <p class="empty">Nenhuma skill instalada. Explore o Marketplace para instalar em 1 clique.</p>
+      <p class="empty">Nenhuma habilidade instalada. Escolha uma no catálogo.</p>
     {/each}
   {/if}
 </div>

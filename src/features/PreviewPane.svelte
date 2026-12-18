@@ -3,6 +3,7 @@
   import type { Project } from '../stores/app.svelte'
   import { api } from '../stores/api'
   import type { ProcessInfo } from '../stores/types'
+  import { poll } from '../stores/timing'
   import Icon from '../ui/Icon.svelte'
 
   let { p, url, onurl, onclose }: { p: Project; url: string; onurl: (next: string) => void; onclose: () => void } = $props()
@@ -35,7 +36,7 @@
   // Recarga automática quando arquivos abertos no projeto mudam no disco.
   $effect(() => {
     if (!autoReload) return
-    const t = setInterval(async () => {
+    return poll(async () => {
       const files = p.docs.filter((d) => d.kind === 'file').map((d) => d.path)
       if (files.length) {
         const times = await p.fs.stat(files).catch(() => null)
@@ -46,15 +47,13 @@
         }
       }
     }, 1800)
-    return () => clearInterval(t)
   })
 
   // Detecta portas locais em execução para acesso rápido.
   $effect(() => {
-    const refresh = () => void api.listProcesses(p.ws.id).then((l) => (ports = l.filter((x) => x.port))).catch(() => {})
-    refresh()
-    const t = setInterval(refresh, 5000)
-    return () => clearInterval(t)
+    const refresh = () => api.listProcesses(p.ws.id).then((l) => (ports = l.filter((x) => x.port))).catch(() => {})
+    void refresh()
+    return poll(refresh, 5000)
   })
 
   const frameSrc = $derived.by(() => {
@@ -71,12 +70,12 @@
 <div class="bar">
   <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
   <form class="addr grow" onsubmit={go}>
-    <input class="field url" bind:value={input} placeholder="http://localhost:5173" aria-label="Endereço do preview" />
+    <input class="field url" bind:value={input} placeholder="http://localhost:5173" aria-label="Endereço da página" />
   </form>
-  <span class="live-badge"><span class="ldot live"></span>LIVE</span>
-  <button class="ib" title="Recarregar" aria-label="Recarregar preview" onclick={reload}><Icon name="refresh" size={14} /></button>
+  <span class="live-badge"><span class="ldot live"></span>AO VIVO</span>
+  <button class="ib" title="Recarregar" aria-label="Recarregar página" onclick={reload}><Icon name="refresh" size={14} /></button>
   <button class="pill auto" class:ok={autoReload} title="Recarregar automaticamente ao alterar arquivos" onclick={() => (autoReload = !autoReload)}>
-    {autoReload ? 'Auto ON' : 'Auto OFF'}
+    {autoReload ? 'Recarrega sozinho' : 'Recarga manual'}
   </button>
   <div class="vp">
     <button class:on={viewport === 'full'} title="Desktop" onclick={() => (viewport = 'full')}>100%</button>
@@ -86,12 +85,12 @@
   <button class="ib" title="Abrir no navegador externo" aria-label="Abrir no navegador" onclick={() => void openUrl(url)}>
     <Icon name="globe" size={14} />
   </button>
-  <button class="ib" title="Fechar preview" aria-label="Fechar preview" onclick={onclose}><Icon name="close" size={14} /></button>
+  <button class="ib" title="Fechar navegador" aria-label="Fechar navegador" onclick={onclose}><Icon name="close" size={14} /></button>
 </div>
 
 {#if ports.length}
   <div class="ports-strip">
-    <span class="kicker">Portas ativas</span>
+    <span class="kicker">Rodando agora</span>
     {#each ports.slice(0, 6) as pr (pr.pid + ':' + pr.port)}
       {@const target = `http://localhost:${pr.port}`}
       <button class="port-chip tnum" class:on={url.startsWith(target)} onclick={() => { input = target; onurl(target); nonce += 1 }}>
@@ -104,7 +103,7 @@
 <div class="stage">
   <div class="frame-wrap {viewport}">
     {#key nonce}
-      <iframe title="Preview integrado" src={frameSrc}></iframe>
+      <iframe title="Navegador integrado" src={frameSrc}></iframe>
     {/key}
   </div>
 </div>

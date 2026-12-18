@@ -249,7 +249,7 @@ export class Project {
     if (target.chat) {
       await attempt(api.chat.prompt(target.id, text))
     } else {
-      await attempt(api.sessionInput(target.id, text + '\r'))
+      await attempt(api.sessionTask(target.id, text))
     }
     return true
   }
@@ -617,7 +617,7 @@ class App {
             p.aiDock.mode = 'session'
           }
         }
-        toast(`Agente "${e.session.title}" disparado em pane visível.`)
+        toast(`O agente "${e.session.title}" foi aberto.`)
       }
     } else if (e.type === 'uiAction') {
       const p = this.projects.find((x) => x.ws.id === e.workspaceId) ?? this.current
@@ -644,15 +644,20 @@ class App {
     const name = this.projects.find((p) => p.ws.id === r.workspaceId)?.ws.name ?? ''
     if (!document.hasFocus()) void getCurrentWindow().requestUserAttention(UserAttentionType.Critical)
     const choice = await ask({
-      title: `${r.from} quer enviar isto a ${r.to}`,
-      text: `Projeto ${name}. A mensagem pode levar a uma ação destrutiva.`,
+      title: r.action ? `${r.from} quer ${r.action}` : `${r.from} quer enviar isto a ${r.to}`,
+      text: r.action
+        ? `Projeto ${name}. Permita só se isso fizer parte do que você pediu.`
+        : `Projeto ${name}. A mensagem pode levar a uma ação destrutiva.`,
       detail: r.text,
       choices: [
         { label: 'Recusar', value: 'no', kind: 'danger' },
-        { label: 'Permitir envio', value: 'yes', kind: 'primary' },
+        { label: r.action ? 'Permitir' : 'Permitir envio', value: 'yes', kind: 'primary' },
       ],
     })
-    await attempt(api.resolveConfirm(r.messageId, choice === 'yes'))
+    const answer = api.resolveConfirm(r.messageId, choice === 'yes')
+    // Recusar um pedido que já expirou não muda nada: não há o que avisar.
+    if (choice === 'yes') await attempt(answer)
+    else await answer.catch(() => {})
   }
 
   // --- abas ---

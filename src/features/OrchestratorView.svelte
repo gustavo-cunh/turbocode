@@ -36,18 +36,13 @@
       for (const agentId of picked) {
         const s = await p.create(agentId, { title: titleBase || undefined, beside: openInGrid })
         if (!s) continue
+        if (promptText && (await attempt(api.sessionTask(s.id, promptText).then(() => true))) !== true) continue
         count += 1
-        if (promptText) {
-          setTimeout(() => {
-            if (s.chat) void api.chat.prompt(s.id, promptText).catch(() => {})
-            else void api.sessionInput(s.id, promptText + '\r').catch(() => {})
-          }, 600)
-        }
       }
       if (count > 0) {
         task = ''
         customTitle = ''
-        toast(`${count} ${count === 1 ? 'agente disparado' : 'agentes disparados'}.`)
+        toast(`${count} ${count === 1 ? 'agente aberto' : 'agentes abertos'}.`)
       }
     } finally {
       launching = false
@@ -72,8 +67,8 @@
     <span class="mgk-tick-tr" aria-hidden="true"></span>
     <span class="mgk-tick-bl" aria-hidden="true"></span>
     <div class="row">
-      <span class="kicker grow">DISPARAR AGENTES EM PARALELO</span>
-      <span class="pill tnum">{picked.length} sel.</span>
+      <span class="kicker grow">ABRIR VÁRIOS AGENTES DE UMA VEZ</span>
+      <span class="pill tnum">{picked.length} {picked.length === 1 ? 'escolhido' : 'escolhidos'}</span>
     </div>
     <div class="chips">
       {#each installed as a (a.id)}
@@ -82,22 +77,22 @@
           <span>{a.name}</span>
         </button>
       {:else}
-        <p class="muted small">Nenhuma CLI de agente instalada detectada.</p>
+        <p class="muted small">Nenhum agente instalado neste computador.</p>
       {/each}
     </div>
-    <input class="field" bind:value={customTitle} placeholder="Nome da sessão (opcional, ex: Revisor, Backend)" />
-    <textarea class="field" rows="3" bind:value={task} placeholder="Tarefa inicial para disparar aos agentes selecionados (opcional)..."></textarea>
+    <input class="field" bind:value={customTitle} placeholder="Nome (opcional, ex.: Revisor)" />
+    <textarea class="field" rows="3" bind:value={task} placeholder="Tarefa para todos os escolhidos (opcional)"></textarea>
     <div class="row">
-      <label class="chk grow"><input type="checkbox" bind:checked={openInGrid} /> Abrir em panes visíveis no grid</label>
+      <label class="chk grow"><input type="checkbox" bind:checked={openInGrid} /> Mostrar lado a lado na tela</label>
       <button type="submit" class="btn primary" disabled={launching || !picked.length}>
         <Icon name="play" size={13} />
-        {launching ? 'Disparando…' : picked.length > 1 ? `Disparar ${picked.length} agentes` : 'Disparar agente'}
+        {launching ? 'Abrindo…' : picked.length > 1 ? `Abrir ${picked.length} agentes` : 'Abrir agente'}
       </button>
     </div>
   </form>
 
   <div class="row sec-head">
-    <span class="kicker grow">SESSÕES ATIVAS ({running.length}/{sessions.length})</span>
+    <span class="kicker grow">AGENTES RODANDO ({running.length}/{sessions.length})</span>
     {#if running.length}
       <button class="btn danger tiny" onclick={stopAll}>Parar todos</button>
     {/if}
@@ -132,12 +127,12 @@
         </div>
       </div>
     {:else}
-      <p class="empty">Nenhum agente iniciado neste projeto. Use o disparador acima ou peça a uma IA para chamar <code>spawn_agent</code>.</p>
+      <p class="empty">Nenhum agente neste projeto. Abra um acima, ou peça a um agente que abra outros.</p>
     {/each}
   </div>
 
   <div class="row sec-head">
-    <span class="kicker grow">DELEGAÇÕES ENTRE AGENTES (MCP)</span>
+    <span class="kicker grow">O QUE UM AGENTE PEDIU A OUTRO</span>
     <span class="tnum small muted">{p.bus.length}</span>
   </div>
   <div class="mgk-card feed">
@@ -152,7 +147,7 @@
         <p class="muted small ell2">{e.text}</p>
       </div>
     {:else}
-      <p class="empty">Nenhuma delegação registrada ainda. As IAs podem usar <code>spawn_agent</code> e <code>send_to_agent</code> automaticamente.</p>
+      <p class="empty">Nada ainda. Um agente pode abrir até 8 outros e passar tarefas a eles; ações perigosas esperam a sua confirmação.</p>
     {/each}
   </div>
 </div>
@@ -172,7 +167,6 @@
   .sw { width: 7px; height: 7px; border-radius: 50%; flex: none; }
   .chk { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
   .chk input { accent-color: var(--blood-500); }
-  .end { justify-content: flex-end; }
   .sec-head { margin-top: 4px; padding: 0 2px; }
   .tiny { padding: 3px 8px; font-size: 11px; }
   .cards { display: grid; gap: 6px; }
@@ -186,5 +180,4 @@
   .fitem:last-child { border-bottom: 0; }
   time { font-size: 10.5px; color: var(--text-3); }
   .ell2 { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  code { font-family: var(--font-mono); font-size: 11.5px; color: var(--blood-400); }
 </style>

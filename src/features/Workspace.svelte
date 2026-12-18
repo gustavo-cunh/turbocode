@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, type Project, type View } from '../stores/app.svelte'
+  import { poll } from '../stores/timing'
   import Icon, { type IconName } from '../ui/Icon.svelte'
   import AgentsPanel from './AgentsPanel.svelte'
   import FilesPanel from './FilesPanel.svelte'
@@ -23,9 +24,9 @@
     { id: 'search', icon: 'search', label: 'Buscar (Ctrl+Shift+F)' },
     { id: 'git', icon: 'git', label: 'Versões e GitHub (Ctrl+Shift+G)' },
     { id: 'history', icon: 'history', label: 'Histórico de conversas (Ctrl+Shift+H)' },
-    { id: 'prompts', icon: 'book', label: 'Prompts e Instruções (Ctrl+Shift+P)' },
-    { id: 'memory', icon: 'brain', label: 'Memória Compartilhada' },
-    { id: 'skills', icon: 'spark', label: 'Marketplace de Skills' },
+    { id: 'prompts', icon: 'book', label: 'Textos prontos e instruções (Ctrl+Shift+P)' },
+    { id: 'memory', icon: 'brain', label: 'Memória compartilhada' },
+    { id: 'skills', icon: 'spark', label: 'Habilidades dos agentes' },
     { id: 'costs', icon: 'gauge', label: 'Custos e Limites (Ctrl+Shift+C)' },
   ]
 
@@ -48,8 +49,7 @@
   // Arquivos abertos acompanham o disco só enquanto a aba está visível.
   $effect(() => {
     void p.syncDisk()
-    const t = setInterval(() => void p.syncDisk(), 2000)
-    return () => clearInterval(t)
+    return poll(() => p.syncDisk(), 2000)
   })
 </script>
 
@@ -61,11 +61,11 @@
         onclick={() => (p.view = v.id)}><Icon name={v.icon} size={20} /></button>
     {/each}
     <span class="grow"></span>
-    <button class:on={p.panes.some((x) => x.kind === 'preview')} aria-label="Preview integrado (Ctrl+Shift+B)" title="Preview integrado (Ctrl+Shift+B)"
+    <button class:on={p.panes.some((x) => x.kind === 'preview')} aria-label="Navegador integrado (Ctrl+Shift+B)" title="Navegador integrado (Ctrl+Shift+B)"
       onclick={() => p.openPreview()}>
       <Icon name="globe" size={19} />
     </button>
-    <button class:on={p.bottom.open && p.bottom.tab === 'processes'} aria-label="Portas e Processos" title="Portas e Processos"
+    <button class:on={p.bottom.open && p.bottom.tab === 'processes'} aria-label="Servidores locais" title="Servidores locais: programas rodando em portas deste computador"
       onclick={() => (p.bottom = { ...p.bottom, open: !(p.bottom.open && p.bottom.tab === 'processes'), tab: 'processes' })}>
       <Icon name="server" size={19} />
     </button>
