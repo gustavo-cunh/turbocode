@@ -1,0 +1,564 @@
+import { tick } from 'svelte'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window'
+import { open } from '@tauri-apps/plugin-dialog'
+import { api, project } from './api'
+import { openChats } from './chat.svelte'
+import type {
+  AgentDef, BusEntry, Conversation, Detection, FileEntry, GitChange, GitDiff, HistoryMessage, Profile, SessionInfo,
+  ShellInfo, StartMode, Status, UiEvent, Workspace,
+} from './types'
+import { ask, attempt, confirm, toast } from './ui.svelte'
+
+export const TERMINAL = 'terminal'
+export const SYSTEM_PROFILE: Omit<Profile, 'agentId'> = {
+  id: 'default', name: 'Sistema', color: '#7d8791', dir: null,
+}
+
+export type View = 'agents' | 'files' | 'search' | 'git' | 'history'
+export type Pane = { kind: 'session'; id: string } | { kind: 'editor' }
+
+/** Uma aba do editor: arquivo, comparação do git ou transcrição de conversa. */
+export interface Doc {
+  key: string
+  kind: 'file' | 'diff' | 'chat'
+  path: string
+  text: string
+  saved: string
+  mtime: number
+  /** O arquivo mudou no disco enquanto havia edição não salva. */
+  conflict: boolean
+  diff?: GitDiff
+  staged?: boolean
+  change?: GitChange
+  chat?: { conversation: Conversation; messages: HistoryMessage[] }
+  reveal?: { line: number; column: number }
+}
+
+interface Saved {
+  view?: View
+  panes?: Pane[]
+  focused?: number
+  files?: string[]
+  active?: string | null
+  expanded?: string[]
+  bottom?: { open: boolean; tab: 'terminal' | 'bus'; terminal: string | null }
+}
+
+/** Estado isolado de uma aba de projeto. Só é preenchido quando a aba é aberta pela primeira vez. */
+export class Project {
+  ws: Workspace
+  fs: ReturnType<typeof project>
+  loaded = $state(false)
+  sessions = $state<SessionInfo[]>([])
+  /** Muda a cada início, para o terminal se religar ao processo novo. */
+  runs = $state<Record<string, number>>({})
+  /** Tamanho do painel de cada sessão, para o processo já nascer com ele. */
+  sizes: Record<string, { cols: number; rows: number }> = {}
+  view = $state<View>('agents')
+  panes = $state<Pane[]>([])
+  focused = $state(0)
+  docs = $state<Doc[]>([])
+  active = $state<string | null>(null)
+  tree = $state<Record<string, FileEntry[]>>({})
+  expanded = $state<string[]>([])
+  bottom = $state<{ open: boolean; tab: 'terminal' | 'bus'; terminal: string | null }>({
+    open: false, tab: 'terminal', terminal: null,
+  })
+  bus = $state<BusEntry[]>([])
+  commitMessage = $state('')
+
+  constructor(ws: Workspace) {
+    this.ws = ws
+    this.fs = project(ws.id)
+  }
+
+  get doc() {
+    return this.docs.find((d) => d.key === this.active)
+  }
+  get agentSessions() {
+    return this.sessions.filter((s) => s.agentId !== TERMINAL)
+  }
+  get terminals() {
+    return this.sessions.filter((s) => s.agentId === TERMINAL)
+  }
+  get dirty() {
+    return this.docs.filter((d) => d.kind === 'file' && d.text !== d.saved)
+  }
+  running(s: SessionInfo) {
+    return s.status !== 'exited' && s.status !== 'error'
+  }
+  session(id: string) {
+    return this.sessions.find((s) => s.id === id)
+  }
+
+  async load() {
+    if (this.loaded) return
+    let saved: Saved = {}
+    try {
+      saved = JSON.parse(this.ws.uiState)
+    } catch {
+      /* estado antigo ou corrompido: começa limpo */
+    }
+    this.sessions = (await attempt(api.sessions(this.ws.id))) ?? []
+    this.bus = (await attempt(api.busLog(this.ws.id))) ?? []
+    this.view = saved.view ?? 'agents'
+    if (saved.bottom) this.bottom = saved.bottom
+    this.expanded = saved.expanded ?? []
+    for (const path of saved.files ?? []) await this.loadFile(path).catch(() => {})
+    this.active = this.docs.some((d) => d.key === saved.active) ? saved.active! : (this.docs[0]?.key ?? null)
+    this.panes = (saved.panes ?? []).filter((p) => (p.kind === 'editor' ? this.docs.length > 0 : !!this.session(p.id)))
+    this.focused = Math.min(saved.focused ?? 0, Math.max(0, this.panes.length - 1))
+    this.loaded = true
+    await this.listDir('')
+    for (const dir of this.expanded) await this.listDir(dir)
+  }
+
+  snapshot(): string {
+    const saved: Saved = {
+      view: this.view,
+      panes: this.panes,
+      focused: this.focused,
+      files: this.docs.filter((d) => d.kind === 'file').map((d) => d.path),
+      active: this.doc?.kind === 'file' ? this.active : null,
+      expanded: this.expanded,
+      bottom: this.bottom,
+    }
+    return JSON.stringify(saved)
+  }
+
+  // --- painéis ---
+
+  show(pane: Pane, beside = false) {
+    const same = this.panes.findIndex((p) =>
+      p.kind === 'editor' ? pane.kind === 'editor' : pane.kind === 'session' && p.id === pane.id,
+    )
+    if (same >= 0) {
+      this.focused = same
+    } else if (beside || this.panes.length === 0) {
+      this.panes.push(pane)
+      this.focused = this.panes.length - 1
+    } else {
+      this.panes[this.focused] = pane
+    }
+  }
+  closePane(i: number) {
+    this.panes.splice(i, 1)
+    if (this.focused >= i) this.focused = Math.max(0, this.focused - 1)
+  }
+
+  // --- sessões ---
+
+  async create(
+    agentId: string,
+    opts: { profileId?: string; shell?: string; nativeId?: string; title?: string; mode?: StartMode; beside?: boolean; chat?: boolean } = {},
+  ) {
+    const { mode = 'new', beside = false, ...rest } = opts
+    // O login é sempre na tela da própria CLI.
+    if (mode === 'login') rest.chat = false
+    const s = await attempt(api.createSession({ workspaceId: this.ws.id, agentId, ...rest }))
+    if (!s) return
+    this.sessions.push(s)
+    if (agentId === TERMINAL) {
+      this.bottom = { open: true, tab: 'terminal', terminal: s.id }
+    } else {
+      this.show({ kind: 'session', id: s.id }, beside)
+    }
+    await this.start(s.id, mode)
+    return s
+  }
+
+  async start(id: string, mode: StartMode) {
+    if (this.session(id)?.chat && !(await this.trusted())) return
+    await tick()
+    const { cols, rows } = this.sizes[id] ?? { cols: 120, rows: 30 }
+    await attempt(api.startSession(id, mode, cols, rows))
+    this.runs[id] = (this.runs[id] ?? 0) + 1
+  }
+
+  /** No terminal a CLI pergunta isto sozinha; no modo chat ela supõe que sim, então o app pergunta. */
+  private async trusted() {
+    const key = `trust:${this.ws.path.toLowerCase()}`
+    if ((await attempt(api.setting(key))) === '1') return true
+    const ok = await confirm(
+      `Você confia em ${this.ws.name}?`,
+      `Os agentes vão ler, editar e executar arquivos em ${this.ws.path}, e aplicar as configurações e automações que a pasta trouxer. Se ela veio de outra pessoa, confira antes.`,
+      'Confio nesta pasta',
+    )
+    if (ok) await attempt(api.setSetting(key, '1'))
+    return ok
+  }
+
+  /** Troca entre chat e terminal. O processo reinicia, mas a conversa é a mesma. */
+  async setChat(s: SessionInfo, chat: boolean) {
+    if (s.status === 'working' || s.status === 'awaiting') {
+      const ok = await confirm(
+        `Trocar "${s.title}" agora?`,
+        'O agente está no meio de uma tarefa, que será interrompida. A conversa continua no outro modo.',
+        'Interromper e trocar',
+        true,
+      )
+      if (!ok) return
+    }
+    const info = await attempt(api.setChat(s.id, chat))
+    if (!info) return
+    this.sessions[this.sessions.findIndex((x) => x.id === s.id)] = info
+    await this.start(s.id, 'resume')
+  }
+
+  async restartWith(id: string, profileId: string) {
+    const info = await attempt(api.switchSessionProfile(id, profileId))
+    if (!info) return
+    const i = this.sessions.findIndex((s) => s.id === id)
+    this.sessions[i] = info
+    await this.start(id, 'new')
+  }
+
+  async remove(id: string) {
+    const s = this.session(id)
+    if (!s) return
+    if (s.agentId !== TERMINAL && this.running(s)) {
+      const ok = await confirm(
+        `Encerrar "${s.title}"?`,
+        'O agente e tudo o que ele iniciou serão encerrados. A conversa continua no histórico, se a CLI a tiver salvo.',
+        'Encerrar sessão',
+        true,
+      )
+      if (!ok) return
+    }
+    if ((await attempt(api.removeSession(id).then(() => true))) !== true) return
+    this.sessions = this.sessions.filter((x) => x.id !== id)
+    const pane = this.panes.findIndex((p) => p.kind === 'session' && p.id === id)
+    if (pane >= 0) this.closePane(pane)
+    if (this.bottom.terminal === id) {
+      this.bottom.terminal = this.terminals.at(-1)?.id ?? null
+      if (!this.bottom.terminal) this.bottom.open = false
+    }
+  }
+
+  async toggleTerminal() {
+    if (this.bottom.open && this.bottom.tab === 'terminal') {
+      this.bottom.open = false
+    } else if (this.terminals.length === 0) {
+      await this.create(TERMINAL)
+    } else {
+      const current = this.terminals.find((t) => t.id === this.bottom.terminal) ?? this.terminals[0]
+      this.bottom = { open: true, tab: 'terminal', terminal: current.id }
+    }
+  }
+
+  // --- arquivos ---
+
+  async listDir(path: string) {
+    try {
+      this.tree[path] = await this.fs.list(path)
+    } catch {
+      delete this.tree[path]
+      this.expanded = this.expanded.filter((p) => p !== path)
+    }
+  }
+  async refreshTree() {
+    await Promise.all(['', ...this.expanded].map((p) => this.listDir(p)))
+  }
+
+  private async loadFile(path: string) {
+    const f = await this.fs.read(path)
+    this.docs.push({ key: path, kind: 'file', path, text: f.text, saved: f.text, mtime: f.mtime, conflict: false })
+  }
+
+  async openFile(path: string, reveal?: { line: number; column: number }) {
+    if (!this.docs.some((d) => d.key === path)) {
+      if ((await attempt(this.loadFile(path).then(() => true))) !== true) return
+    }
+    this.active = path
+    this.doc!.reveal = reveal
+    this.showEditor()
+  }
+
+  private showEditor() {
+    // Não toma o lugar de um agente: abre ao lado.
+    this.show({ kind: 'editor' }, this.panes[this.focused]?.kind === 'session')
+  }
+
+  async openDiff(change: GitChange, staged: boolean) {
+    const diff = await attempt(this.fs.git.diff(change.path, change.oldPath, staged))
+    if (!diff) return
+    const key = `diff:${staged}:${change.path}`
+    this.docs = this.docs.filter((d) => d.key !== key)
+    this.docs.push({
+      key, kind: 'diff', path: change.path, text: '', saved: '', mtime: 0, conflict: false, diff, staged, change,
+    })
+    this.active = key
+    this.showEditor()
+  }
+
+  async openChat(c: Conversation) {
+    const key = `chat:${c.agentId}:${c.id}`
+    if (!this.docs.some((d) => d.key === key)) {
+      const messages = await attempt(api.conversation(this.ws.id, c))
+      if (!messages) return
+      this.docs.push({
+        key, kind: 'chat', path: c.title, text: '', saved: '', mtime: 0, conflict: false,
+        chat: { conversation: c, messages },
+      })
+    }
+    this.active = key
+    this.showEditor()
+  }
+
+  async save(doc: Doc) {
+    if (doc.kind !== 'file') return
+    const text = doc.text
+    try {
+      doc.mtime = await this.fs.write(doc.path, text, doc.mtime)
+    } catch (err) {
+      if (String(err) !== 'CONFLITO') return toast(String(err), true)
+      const r = await ask({
+        title: `${doc.path} mudou no disco`,
+        text: 'Outro programa, talvez um agente, alterou este arquivo depois que você o abriu.',
+        choices: [
+          { label: 'Carregar do disco', value: 'load' },
+          { label: 'Sobrescrever com a minha versão', value: 'force', kind: 'danger' },
+        ],
+      })
+      if (r === 'load') return this.reload(doc)
+      if (r !== 'force') return
+      const m = await attempt(this.fs.write(doc.path, text, null))
+      if (m === undefined) return
+      doc.mtime = m
+    }
+    doc.saved = text
+    doc.conflict = false
+  }
+
+  private async reload(doc: Doc) {
+    const f = await attempt(this.fs.read(doc.path))
+    if (!f) return
+    Object.assign(doc, { text: f.text, saved: f.text, mtime: f.mtime, conflict: false })
+  }
+
+  /** Acompanha o que os agentes escrevem: recarrega arquivos limpos e marca conflito nos editados. */
+  async syncDisk() {
+    const files = this.docs.filter((d) => d.kind === 'file')
+    if (!files.length) return
+    const times = await this.fs.stat(files.map((d) => d.path)).catch(() => null)
+    if (!times) return
+    for (const [i, doc] of files.entries()) {
+      if (times[i] === doc.mtime || times[i] === 0) continue
+      if (doc.text === doc.saved) await this.reload(doc)
+      else doc.conflict = true
+    }
+  }
+
+  async closeDoc(key: string) {
+    const doc = this.docs.find((d) => d.key === key)
+    if (!doc) return
+    if (doc.kind === 'file' && doc.text !== doc.saved) {
+      const r = await ask({
+        title: `Salvar ${doc.path}?`,
+        text: 'As alterações serão perdidas se você não salvar.',
+        choices: [
+          { label: 'Não salvar', value: 'drop', kind: 'danger' },
+          { label: 'Salvar', value: 'save', kind: 'primary' },
+        ],
+      })
+      if (!r) return
+      if (r === 'save') {
+        await this.save(doc)
+        if (doc.text !== doc.saved) return
+      }
+    }
+    const i = this.docs.findIndex((d) => d.key === key)
+    this.docs.splice(i, 1)
+    if (this.active === key) this.active = this.docs[Math.min(i, this.docs.length - 1)]?.key ?? null
+    if (this.docs.length === 0) {
+      const pane = this.panes.findIndex((p) => p.kind === 'editor')
+      if (pane >= 0) this.closePane(pane)
+    }
+  }
+}
+
+class App {
+  ready = $state(false)
+  projects = $state<Project[]>([])
+  activeId = $state<string | null>(null)
+  agents = $state<AgentDef[]>([])
+  detected = $state<Record<string, Detection>>({})
+  detecting = $state(true)
+  shells = $state<ShellInfo[]>([])
+  profiles = $state<Profile[]>([])
+  /** Conta em vigor por agente (padrão) e por "agente:projeto". */
+  active = $state<Record<string, string>>({})
+
+  get current() {
+    return this.projects.find((p) => p.ws.id === this.activeId)
+  }
+  agent(id: string) {
+    return this.agents.find((a) => a.id === id)
+  }
+  profile(id: string | null): Omit<Profile, 'agentId'> {
+    return this.profiles.find((p) => p.id === id) ?? SYSTEM_PROFILE
+  }
+  profilesOf(agentId: string) {
+    return [SYSTEM_PROFILE, ...this.profiles.filter((p) => p.agentId === agentId)]
+  }
+  multiAccount(a: AgentDef) {
+    return Object.keys(a.profile.env).length > 0
+  }
+  activeProfile(agentId: string, ws: string) {
+    return this.active[`${agentId}:${ws}`] ?? this.active[agentId] ?? SYSTEM_PROFILE.id
+  }
+
+  async init() {
+    await listen<UiEvent>('core', (e) => this.onEvent(e.payload))
+    const [list, catalog, profiles, last] = await Promise.all([
+      api.workspaces(), api.agentCatalog(), api.profiles(), api.setting('activeWorkspace'),
+    ])
+    this.agents = catalog.agents
+    for (const err of catalog.errors) toast(`Arquivo de agente ignorado. ${err}`, true)
+    this.profiles = profiles
+    this.projects = list.map((w) => new Project(w))
+    await this.loadActive()
+    this.ready = true
+    if (list.length) await this.activate(list.some((w) => w.id === last) ? last! : list[0].id)
+    void this.detect()
+  }
+
+  async detect() {
+    this.detecting = true
+    const [found, shells] = await Promise.all([attempt(api.detectAgents()), attempt(api.shells())])
+    this.detected = Object.fromEntries((found ?? []).map((d) => [d.agentId, d]))
+    this.shells = shells ?? []
+    this.detecting = false
+  }
+
+  async loadActive() {
+    const keys = this.agents.flatMap((a) => [a.id, ...this.projects.map((p) => `${a.id}:${p.ws.id}`)])
+    const values = await Promise.all(keys.map((k) => api.setting(`profile:${k}`)))
+    this.active = Object.fromEntries(keys.flatMap((k, i) => (values[i] ? [[k, values[i]!]] : [])))
+  }
+
+  private onEvent(e: UiEvent) {
+    if (e.type === 'status') {
+      for (const p of this.projects) {
+        const s = p.session(e.id)
+        if (!s) continue
+        s.status = e.status
+        if (e.status === 'awaiting' && !document.hasFocus()) {
+          void getCurrentWindow().requestUserAttention(UserAttentionType.Informational)
+        }
+      }
+    } else if (e.type === 'chat') {
+      openChats.get(e.id)?.push(e.rev, e.patch)
+    } else if (e.type === 'busLog') {
+      this.projects.find((p) => p.ws.id === e.entry.workspaceId)?.bus.push(e.entry)
+    } else {
+      void this.confirmBus(e.request)
+    }
+  }
+
+  private async confirmBus(r: Extract<UiEvent, { type: 'busConfirm' }>['request']) {
+    const name = this.projects.find((p) => p.ws.id === r.workspaceId)?.ws.name ?? ''
+    if (!document.hasFocus()) void getCurrentWindow().requestUserAttention(UserAttentionType.Critical)
+    const choice = await ask({
+      title: `${r.from} quer enviar isto a ${r.to}`,
+      text: `Projeto ${name}. A mensagem pode levar a uma ação destrutiva.`,
+      detail: r.text,
+      choices: [
+        { label: 'Recusar', value: 'no', kind: 'danger' },
+        { label: 'Permitir envio', value: 'yes', kind: 'primary' },
+      ],
+    })
+    await attempt(api.resolveConfirm(r.messageId, choice === 'yes'))
+  }
+
+  // --- abas ---
+
+  async activate(id: string) {
+    this.activeId = id
+    void api.setSetting('activeWorkspace', id)
+    await this.current?.load()
+  }
+
+  cycle(step: number) {
+    const i = this.projects.findIndex((p) => p.ws.id === this.activeId)
+    const next = this.projects[(i + step + this.projects.length) % this.projects.length]
+    if (next) void this.activate(next.ws.id)
+  }
+
+  async addProject() {
+    const path = await attempt(open({ directory: true, title: 'Abrir pasta de projeto' }))
+    if (typeof path === 'string') await this.openPath(path)
+  }
+
+  async openPath(path: string) {
+    const existing = this.projects.find((p) => p.ws.path.toLowerCase() === path.toLowerCase())
+    if (existing) return this.activate(existing.ws.id)
+    const ws = await attempt(api.addWorkspace(path))
+    if (!ws) return
+    this.projects.push(new Project(ws))
+    await this.activate(ws.id)
+  }
+
+  async closeProject(p: Project) {
+    const agents = p.agentSessions.filter((s) => p.running(s)).length
+    const dirty = p.dirty.length
+    if (agents || dirty || p.sessions.length) {
+      const parts = [
+        agents && `${agents} ${agents === 1 ? 'agente em execução será encerrado' : 'agentes em execução serão encerrados'}`,
+        dirty && `${dirty} ${dirty === 1 ? 'arquivo não salvo será perdido' : 'arquivos não salvos serão perdidos'}`,
+      ].filter(Boolean)
+      const text = `${parts.length ? parts.join(' e ') + '. ' : ''}A lista de sessões desta aba será apagada. Os arquivos da pasta e o histórico das CLIs não mudam.`
+      if (!(await confirm(`Fechar a aba ${p.ws.name}?`, text[0].toUpperCase() + text.slice(1), 'Fechar aba', true))) return
+    }
+    if ((await attempt(api.removeWorkspace(p.ws.id).then(() => true))) !== true) return
+    const i = this.projects.indexOf(p)
+    this.projects.splice(i, 1)
+    if (this.activeId === p.ws.id) {
+      const next = this.projects[Math.min(i, this.projects.length - 1)]
+      this.activeId = null
+      if (next) await this.activate(next.ws.id)
+    }
+  }
+
+  async reorder(from: number, to: number) {
+    const [p] = this.projects.splice(from, 1)
+    this.projects.splice(to, 0, p)
+    await attempt(api.reorderWorkspaces(this.projects.map((x) => x.ws.id)))
+  }
+
+  // --- contas ---
+
+  async chooseProfile(p: Project, agentId: string, profileId: string) {
+    const key = `${agentId}:${p.ws.id}`
+    const scoped = key in this.active
+    await attempt(api.setActiveProfile(agentId, scoped ? p.ws.id : null, profileId))
+    this.active[scoped ? key : agentId] = profileId
+
+    const others = p.agentSessions.filter((s) => s.agentId === agentId && p.running(s) && s.profileId !== profileId)
+    if (!others.length) return
+    const name = this.profile(profileId).name
+    const list = others.map((s) => `${s.title} (${this.profile(s.profileId).name})`).join(', ')
+    const r = await ask({
+      title: `Usar "${name}" também agora?`,
+      text: `Em execução com outra conta: ${list}. Reiniciar começa uma conversa nova, porque a atual pertence à outra conta.`,
+      choices: [
+        { label: 'Só nas próximas', value: 'later' },
+        { label: others.length === 1 ? 'Reiniciar sessão' : `Reiniciar as ${others.length}`, value: 'restart', kind: 'danger' },
+        { label: 'Abrir nova ao lado', value: 'beside', kind: 'primary' },
+      ],
+    })
+    if (r === 'beside') await p.create(agentId, { profileId, beside: true })
+    if (r === 'restart') for (const s of others) await p.restartWith(s.id, profileId)
+  }
+
+  async toggleProjectProfile(p: Project, agentId: string) {
+    const key = `${agentId}:${p.ws.id}`
+    const value = key in this.active ? null : this.activeProfile(agentId, p.ws.id)
+    await attempt(api.setActiveProfile(agentId, p.ws.id, value))
+    if (value) this.active[key] = value
+    else delete this.active[key]
+  }
+}
+
+export const app = new App()

@@ -1,0 +1,46 @@
+id = "claude"
+name = "Claude Code"
+icon = "C"
+color = "#d97757"
+command = "claude"
+# Herdadas do sistema, trocariam a conta do perfil por outra credencial.
+envRemove = [
+  "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_CHILD_SESSION",
+]
+
+[install]
+commands = ["winget install Anthropic.ClaudeCode", "irm https://claude.ai/install.ps1 | iex"]
+docs = "https://code.claude.com/docs/en/setup"
+notes = "Windows 10 1809 ou mais novo. Git for Windows é opcional: sem ele, o Claude Code usa o PowerShell no lugar do Bash."
+
+[profile]
+env = { CLAUDE_CONFIG_DIR = "{dir}" }
+
+[login]
+hint = "No primeiro uso, o Claude Code pede o login sozinho. Se não pedir, digite /login."
+
+[resume]
+startWithId = ["--session-id", "{id}"]
+byId = ["--resume", "{id}"]
+last = ["--continue"]
+
+[status]
+working = ["esc to interrupt"]
+awaiting = ["Do you want to ", "Would you like to proceed", "❯ 1\\. Yes", "Enter to confirm"]
+
+[chat]
+protocol = "claude"
+args = [
+  "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+  "--include-partial-messages", "--permission-prompt-tool", "stdio",
+]
+
+[mcp]
+args = ["--mcp-config", "{file}"]
+file = '''{"mcpServers":{"editorpromax":{"type":"http","url":"{url}","headers":{"Authorization":"Bearer ${EPM_BUS_TOKEN}"}}}}'''
+
+[history]
+kind = "claude-jsonl"
+root = "{home}\\.claude"
+profileRoot = "{dir}"

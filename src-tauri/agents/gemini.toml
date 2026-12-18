@@ -1,0 +1,31 @@
+id = "gemini"
+name = "Gemini CLI"
+icon = "G"
+color = "#58b98b"
+command = "gemini"
+
+[install]
+commands = ["npm install -g @google/gemini-cli"]
+docs = "https://geminicli.com/docs"
+notes = "Desde junho de 2026 não atende contas Google gratuitas, Pro ou Ultra; para elas, use o Antigravity."
+
+[profile]
+env = { GEMINI_CLI_HOME = "{dir}" }
+
+[login]
+hint = "Escolha a forma de autenticação na tela inicial, ou digite /auth."
+
+[resume]
+last = ["--resume"]
+
+[status]
+working = ["esc to cancel"]
+awaiting = ["Allow execution", "Apply this change", "Do you trust"]
+
+[chat]
+protocol = "acp"
+args = ["--acp"]
+
+[mcp]
+env = { GEMINI_CLI_SYSTEM_DEFAULTS_PATH = "{file}" }
+file = '''{"mcpServers":{"editorpromax":{"httpUrl":"{url}","headers":{"Authorization":"Bearer ${EPM_BUS_TOKEN}"}}}}'''

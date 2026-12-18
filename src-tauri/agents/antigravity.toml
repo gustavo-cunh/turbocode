@@ -1,0 +1,34 @@
+id = "antigravity"
+name = "Antigravity"
+icon = "A"
+color = "#5fa8e8"
+command = "agy"
+
+[install]
+commands = ["winget install Google.AntigravityCLI"]
+docs = "https://antigravity.google/docs/install"
+notes = ""
+
+[profile]
+note = "O login fica numa entrada única do cofre de credenciais do Windows, e a CLI não oferece como separá-la."
+
+[login]
+hint = "Siga o pedido de login no terminal."
+
+[resume]
+byId = ["--conversation", "{id}"]
+last = ["--continue"]
+
+[status]
+working = ["esc to (cancel|interrupt)"]
+awaiting = ["Do you want to ", "Requesting permission", "Do you trust"]
+
+[mcp]
+register = ["mcp", "add", "editorpromax", "--", "{exe}", "--mcp-stdio"]
+note = "O Antigravity só lê servidores MCP da configuração dele, então é preciso registrar uma vez."
+
+[history]
+kind = "sqlite"
+root = "{home}\\.gemini\\antigravity-cli"
+listFile = "conversation_summaries.db"
+listSql = "SELECT conversation_id, title, preview, unixepoch(last_modified_time) * 1000, workspace_uris FROM conversation_summaries WHERE parent_conversation_id = ''"

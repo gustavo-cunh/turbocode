@@ -1,0 +1,257 @@
+//! Servidor MCP (HTTP, só em 127.0.0.1) e a ponte stdio para CLIs que não aceitam cabeçalho por sessão.
+
+use anyhow::{anyhow, Result};
+use serde_json::{json, Value};
+use std::io::{BufRead, Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::time::Duration;
+use tiny_http::{Header, Method, Request, Response, Server};
+
+use super::Bus;
+
+pub const ENV_URL: &str = "EPM_BUS_URL";
+pub const ENV_TOKEN: &str = "EPM_BUS_TOKEN";
+const PROTOCOL: &str = "2025-06-18";
+const MAX_BODY: u64 = 1024 * 1024;
+
+const INSTRUCTIONS: &str = "Permite conversar com os outros agentes de código abertos no mesmo projeto do \
+EditorProMax. Use list_agents para ver quem está disponível, send_to_agent para delegar uma tarefa e \
+wait_for_reply para esperar o resultado. Ao receber uma mensagem de outro agente, faça o que foi pedido e \
+responda com reply.";
+
+/// Sobe o servidor numa porta livre e devolve a URL.
+pub fn serve(bus: Arc<Bus>) -> Result<String> {
+    let server = Server::http("127.0.0.1:0").map_err(|e| anyhow!("servidor MCP: {e}"))?;
+    let port = server.server_addr().to_ip().ok_or_else(|| anyhow!("servidor MCP sem porta"))?.port();
+    std::thread::Builder::new().name("mcp".into()).spawn(move || {
+        for req in server.incoming_requests() {
+            let bus = bus.clone();
+            // Uma thread por pedido: wait_for_reply fica bloqueado por até 50 s.
+            let _ = std::thread::Builder::new().name("mcp-req".into()).spawn(move || handle(&bus, req));
+        }
+    })?;
+    Ok(format!("http://127.0.0.1:{port}/mcp"))
+}
+
+fn header<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
+    req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
+}
+
+fn handle(bus: &Bus, mut req: Request) {
+    let status = |code: u16| Response::from_string("").with_status_code(code);
+    // Navegadores mandam Origin; nenhuma página deve conseguir falar com os agentes.
+    if header(&req, "Origin").is_some() {
+        let _ = req.respond(status(403));
+        return;
+    }
+    let token = header(&req, "Authorization").and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").to_string();
+    if !bus.authorized(&token) {
+        let _ = req.respond(status(401));
+        return;
+    }
+    if *req.method() != Method::Post {
+        let _ = req.respond(status(405));
+        return;
+    }
+    let mut body = String::new();
+    if req.as_reader().take(MAX_BODY).read_to_string(&mut body).is_err() {
+        let _ = req.respond(status(400));
+        return;
+    }
+    let reply = match serde_json::from_str::<Value>(&body) {
+        Ok(msg) => dispatch(&msg, |name, args| call(bus, &token, name, args)),
+        Err(_) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "JSON inválido"}})),
+    };
+    let _ = match reply {
+        Some(v) => {
+            let ct = Header::from_bytes("Content-Type", "application/json").expect("cabeçalho fixo");
+            req.respond(Response::from_string(v.to_string()).with_header(ct))
+        }
+        None => req.respond(status(202)),
+    };
+}
+
+/// Trata uma mensagem JSON-RPC. Notificações não têm resposta.
+fn dispatch(msg: &Value, call: impl Fn(&str, &Value) -> Result<String>) -> Option<Value> {
+    let id = msg.get("id")?.clone();
+    let params = &msg["params"];
+    let result = match msg["method"].as_str().unwrap_or_default() {
+        "initialize" => json!({
+            "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "editorpromax", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
+        }),
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools()}),
+        "tools/call" => {
+            let (text, is_error) = match call(params["name"].as_str().unwrap_or_default(), &params["arguments"]) {
+                Ok(t) => (t, false),
+                Err(e) => (format!("{e:#}"), true),
+            };
+            json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+        }
+        other => {
+            let error = json!({"code": -32601, "message": format!("método não suportado: {other}")});
+            return Some(json!({"jsonrpc": "2.0", "id": id, "error": error}));
+        }
+    };
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+fn tools() -> Value {
+    let tool = |name: &str, description: &str, props: Value, required: &[&str], read_only: bool| {
+        json!({
+            "name": name,
+            "description": description,
+            "inputSchema": {"type": "object", "properties": props, "required": required},
+            "annotations": {"readOnlyHint": read_only, "openWorldHint": false},
+        })
+    };
+    json!([
+        tool("list_agents", "Lista os outros agentes em execução neste projeto, com nome e status.", json!({}), &[], true),
+        tool(
+            "send_to_agent",
+            "Envia uma tarefa ou mensagem a outro agente. Devolve o id da mensagem.",
+            json!({
+                "agent": {"type": "string", "description": "Nome exato mostrado por list_agents"},
+                "message": {"type": "string", "description": "Tarefa completa, com o contexto necessário: o outro agente não vê esta conversa"}
+            }),
+            &["agent", "message"],
+            false
+        ),
+        tool(
+            "wait_for_reply",
+            "Espera a resposta de uma mensagem enviada, por até 50 segundos. Pode ser chamada de novo.",
+            json!({
+                "message_id": {"type": "integer"},
+                "timeout_seconds": {"type": "integer", "description": "Padrão 45, máximo 50"}
+            }),
+            &["message_id"],
+            true
+        ),
+        tool(
+            "reply",
+            "Responde a uma mensagem recebida de outro agente.",
+            json!({"message_id": {"type": "integer"}, "message": {"type": "string"}}),
+            &["message_id", "message"],
+            false
+        ),
+        tool("check_inbox", "Lê mensagens de outros agentes que ainda não chegaram a esta conversa.", json!({}), &[], true),
+    ])
+}
+
+fn call(bus: &Bus, token: &str, name: &str, args: &Value) -> Result<String> {
+    let text = |k: &str| args[k].as_str().ok_or_else(|| anyhow!("falta o argumento \"{k}\""));
+    let id = || {
+        let v = &args["message_id"];
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            .map(|n| n as u32)
+            .ok_or_else(|| anyhow!("falta o argumento \"message_id\""))
+    };
+    match name {
+        "list_agents" => {
+            let peers = bus.list_agents(token)?;
+            if peers.is_empty() {
+                return Ok("Nenhum outro agente em execução neste projeto.".into());
+            }
+            Ok(serde_json::to_string_pretty(&peers)?)
+        }
+        "send_to_agent" => bus.send(token, text("agent")?, text("message")?),
+        "wait_for_reply" => {
+            bus.wait_for_reply(token, id()?, Duration::from_secs(args["timeout_seconds"].as_u64().unwrap_or(45)))
+        }
+        "reply" => bus.reply(token, id()?, text("message")?),
+        "check_inbox" => {
+            let all = bus.check_inbox(token)?;
+            Ok(if all.is_empty() { "Nenhuma mensagem.".into() } else { all.join("\n\n") })
+        }
+        other => Err(anyhow!("ferramenta desconhecida: {other}")),
+    }
+}
+
+/// `editorpromax.exe --mcp-stdio`: repassa JSON-RPC do stdin para o servidor do app.
+/// Fora do app não há variáveis de ambiente, e o servidor aparece sem ferramentas.
+pub fn stdio_bridge() {
+    let target = std::env::var(ENV_URL).ok().zip(std::env::var(ENV_TOKEN).ok());
+    let mut stdout = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match &target {
+            Some((url, token)) => post(url, token, &line).unwrap_or_else(|e| {
+                let id = serde_json::from_str::<Value>(&line).ok().and_then(|v| v.get("id").cloned());
+                id.map(|id| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": e.to_string()}}).to_string())
+                    .unwrap_or_default()
+            }),
+            None => offline(&line),
+        };
+        if !reply.is_empty() && writeln!(stdout, "{reply}").and_then(|_| stdout.flush()).is_err() {
+            break;
+        }
+    }
+}
+
+fn offline(line: &str) -> String {
+    let Ok(msg) = serde_json::from_str::<Value>(line) else { return String::new() };
+    if msg["method"] == "tools/list" && msg.get("id").is_some() {
+        return json!({"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": []}}).to_string();
+    }
+    dispatch(&msg, |_, _| Err(anyhow!("disponível só dentro do EditorProMax"))).map(|v| v.to_string()).unwrap_or_default()
+}
+
+/// Cliente HTTP mínimo: só fala com o nosso próprio servidor local.
+fn post(url: &str, token: &str, body: &str) -> Result<String> {
+    let rest = url.strip_prefix("http://").ok_or_else(|| anyhow!("URL inválida"))?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let mut s = TcpStream::connect(host)?;
+    s.set_read_timeout(Some(Duration::from_secs(60)))?;
+    write!(
+        s,
+        "POST /{path} HTTP/1.0\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut out = String::new();
+    s.read_to_string(&mut out)?;
+    let (head, body) = out.split_once("\r\n\r\n").ok_or_else(|| anyhow!("resposta inválida"))?;
+    let code = head.split(' ').nth(1).unwrap_or_default();
+    anyhow::ensure!(code.starts_with('2'), "o EditorProMax recusou o pedido ({code})");
+    Ok(body.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_com_token_e_ferramentas() {
+        let (bus, _, a, b) = crate::bus::tests::setup();
+        let url = serve(bus).unwrap();
+        let rpc = |token: &str, method: &str, params: Value| {
+            post(&url, token, &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string())
+                .map(|r| serde_json::from_str::<Value>(&r).unwrap())
+        };
+        assert!(rpc("errado", "ping", json!({})).unwrap_err().to_string().contains("401"));
+        assert_eq!(rpc(&a, "initialize", json!({"protocolVersion": "2025-03-26"})).unwrap()["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(rpc(&a, "tools/list", json!({})).unwrap()["result"]["tools"].as_array().unwrap().len(), 5);
+        let r = rpc(&a, "tools/call", json!({"name": "send_to_agent", "arguments": {"agent": "B", "message": "ação"}})).unwrap();
+        assert_eq!(r["result"]["isError"], false);
+        let r = rpc(&b, "tools/call", json!({"name": "check_inbox", "arguments": {}})).unwrap();
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("ação"));
+        assert_eq!(post(&url, &a, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap(), "");
+        let r = rpc(&a, "nada", json!({})).unwrap();
+        assert_eq!(r["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn ponte_fora_do_app_nao_oferece_ferramentas() {
+        let r: Value = serde_json::from_str(&offline(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#)).unwrap();
+        assert_eq!((r["id"].as_i64(), r["result"]["tools"].as_array().unwrap().len()), (Some(7), 0));
+        assert!(offline(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_empty());
+    }
+}

@@ -1,0 +1,41 @@
+id = "opencode"
+name = "OpenCode"
+icon = "O"
+color = "#b8a1e3"
+command = "opencode"
+# Servidor privado por sessão: o serviço em segundo plano misturaria contas.
+args = ["--standalone"]
+
+[install]
+commands = ["npm install -g @opencode/cli"]
+docs = "https://opencode.ai/docs"
+notes = ""
+
+[profile]
+env = { XDG_DATA_HOME = "{dir}\\data", XDG_STATE_HOME = "{dir}\\state" }
+note = "Os comandos que o agente roda também herdam XDG_DATA_HOME e XDG_STATE_HOME."
+
+[login]
+args = ["auth", "login", "--standalone"]
+hint = "Escolha o provedor e siga as instruções."
+
+[resume]
+byId = ["--session", "{id}"]
+last = ["--continue"]
+
+[status]
+working = ["esc (to )?interrupt"]
+awaiting = ["Permission required", "Allow once"]
+
+[chat]
+protocol = "acp"
+args = ["acp"]
+
+[mcp]
+env = { OPENCODE_CONFIG_CONTENT = '{"mcp":{"editorpromax":{"type":"remote","url":"{url}","headers":{"Authorization":"Bearer {token}"}}}}' }
+
+# O banco do OpenCode também guarda credenciais, então o app nunca o abre: usa os comandos da CLI.
+[history]
+kind = "command"
+listArgs = ["session", "list", "--format", "json", "--standalone"]
+messagesArgs = ["session", "export", "{id}", "--standalone"]

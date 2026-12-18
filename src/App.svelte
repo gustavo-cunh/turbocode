@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { getCurrentWindow } from '@tauri-apps/api/window'
+  import { app } from './stores/app.svelte'
+  import { api } from './stores/api'
+  import { confirm } from './stores/ui.svelte'
+  import TabBar from './ui/TabBar.svelte'
+  import Overlays from './ui/Overlays.svelte'
+  import Workspace from './features/Workspace.svelte'
+  import AgentDialog from './features/AgentDialog.svelte'
+
+  onMount(() => {
+    void app.init()
+    const win = getCurrentWindow()
+    const closing = win.onCloseRequested(async (e) => {
+      e.preventDefault()
+      await saveAll()
+      const agents = app.projects.flatMap((p) => p.agentSessions.filter((s) => p.running(s))).length
+      const dirty = app.projects.flatMap((p) => p.dirty).length
+      if (agents || dirty) {
+        const parts = [
+          agents && `${agents} ${agents === 1 ? 'agente será encerrado' : 'agentes serão encerrados'}`,
+          dirty && `${dirty} ${dirty === 1 ? 'arquivo não salvo será perdido' : 'arquivos não salvos serão perdidos'}`,
+        ].filter(Boolean)
+        const ok = await confirm('Fechar o EditorProMax?', `Ao fechar, ${parts.join(' e ')}.`, 'Fechar', true)
+        if (!ok) return
+      }
+      await win.destroy()
+    })
+    const timer = setInterval(saveAll, 4000)
+    return () => {
+      clearInterval(timer)
+      void closing.then((off) => off())
+    }
+  })
+
+  const lastSaved = new Map<string, string>()
+  async function saveAll() {
+    for (const p of app.projects) {
+      if (!p.loaded) continue
+      const state = p.snapshot()
+      if (lastSaved.get(p.ws.id) === state) continue
+      lastSaved.set(p.ws.id, state)
+      await api.saveUiState(p.ws.id, state).catch(() => {})
+    }
+  }
+
+  const views = { E: 'files', F: 'search', G: 'git', A: 'agents', H: 'history' } as const
+
+  function keys(e: KeyboardEvent) {
+    const p = app.current
+    let hit = true
+    if (e.ctrlKey && e.key === 'Tab') app.cycle(e.shiftKey ? -1 : 1)
+    else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
+      const t = app.projects[Number(e.key) - 1]
+      if (t) void app.activate(t.ws.id)
+    } else if (e.ctrlKey && e.shiftKey && e.code === 'KeyN') void app.addProject()
+    else if (e.ctrlKey && e.shiftKey && e.code === 'KeyW' && p) void app.closeProject(p)
+    else if (e.ctrlKey && (e.code === 'Backquote' || e.key === "'") && p) void p.toggleTerminal()
+    else if (e.ctrlKey && e.shiftKey && p && e.key.toUpperCase() in views) p.view = views[e.key.toUpperCase() as keyof typeof views]
+    // Recarregar a página derrubaria a interface; os terminais tratam Ctrl+R por conta própria.
+    else if (e.key === 'F5' || (e.ctrlKey && !e.shiftKey && 'rp'.includes(e.key.toLowerCase()) && !inTerminal(e))) hit = true
+    else hit = false
+    if (hit) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+  const inTerminal = (e: Event) => !!(e.target as HTMLElement).closest?.('.xterm')
+</script>
+
+<svelte:window onkeydowncapture={keys} oncontextmenu={(e) => e.preventDefault()} />
+
+<div class="app">
+  <TabBar />
+  {#if app.current?.loaded}
+    <!-- Só a aba ativa existe na tela: terminais e editor das outras são descarregados. -->
+    {#key app.activeId}
+      <Workspace p={app.current} />
+    {/key}
+  {:else if app.ready && !app.projects.length}
+    <main class="welcome">
+      <h2>Abra uma pasta para começar</h2>
+      <p class="muted">Cada aba é um projeto com seus próprios agentes, arquivos e terminais.</p>
+      <button class="btn primary" onclick={() => app.addProject()}>Abrir pasta</button>
+    </main>
+  {/if}
+</div>
+<AgentDialog />
+<Overlays />
+
+<style>
+  .app { display: flex; flex-direction: column; height: 100%; }
+  .welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .welcome .btn { margin-top: 8px; }
+</style>

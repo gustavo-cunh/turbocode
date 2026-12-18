@@ -1,0 +1,52 @@
+id = "codex"
+name = "Codex CLI"
+icon = "X"
+color = "#7f9cf5"
+command = "codex"
+# Sem o daemon compartilhado: ele misturaria contas e sobreviveria ao fim da sessão.
+args = ["--no-daemon"]
+envRemove = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"]
+
+[install]
+commands = ["winget install OpenAI.Codex", "npm install -g @openai/codex"]
+docs = "https://learn.chatgpt.com/docs/codex"
+notes = ""
+
+[profile]
+env = { CODEX_HOME = "{dir}" }
+# Credenciais em arquivo, dentro da pasta do perfil, e não no cofre do Windows.
+args = ["-c", "cli_auth_credentials_store=file"]
+
+[login]
+args = ["login"]
+hint = "O navegador abre para autorizar a conta."
+
+[resume]
+byId = ["resume", "{id}"]
+last = ["resume", "--last"]
+
+[status]
+working = ["esc to interrupt"]
+awaiting = ["Would you like to run", "Would you like to make", "Press enter to confirm", "Do you trust"]
+
+[chat]
+protocol = "codex"
+args = ["app-server"]
+
+[mcp]
+args = ["-c", "mcp_servers.editorpromax.url={url}", "-c", "mcp_servers.editorpromax.bearer_token_env_var=EPM_BUS_TOKEN"]
+
+[history]
+kind = "sqlite"
+root = "{home}\\.codex"
+profileRoot = "{dir}"
+listFile = "state_*.sqlite"
+listSql = "SELECT id, title, preview, coalesce(updated_at_ms, updated_at * 1000), cwd FROM threads WHERE archived = 0"
+messagesFile = "thread_history_*.sqlite"
+messagesSql = """
+SELECT CASE item_type WHEN 'userMessage' THEN 'user' ELSE 'assistant' END,
+       CASE item_type WHEN 'userMessage'
+         THEN (SELECT group_concat(json_extract(value, '$.text'), char(10)) FROM json_each(item_json, '$.content'))
+         ELSE json_extract(item_json, '$.text') END
+FROM thread_items WHERE thread_id = ?1 AND item_type IN ('userMessage', 'agentMessage')
+ORDER BY rollout_ordinal"""
