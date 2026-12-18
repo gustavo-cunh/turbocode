@@ -18,22 +18,31 @@
         "minWidth": 820,
         "minHeight": 520,
         "decorations": false,
-        "backgroundColor": "#16181b",
+        "backgroundColor": "#060608",
         "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://avatars.githubusercontent.com; frame-src http://localhost:* http://127.0.0.1:* http://[::1]:* https:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": { "installMode": "currentUser", "languages": ["PortugueseBR", "English"] },
       "wix": { "language": "pt-BR" }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVFREU0MDJDQkM3MjNBRDEKUldUUk9uSzhMRURlWHFyUXVvS1BiRGhkTkl5dTh6aVlNU3BwK0g4M3d5VTdrU3RiaHo4K2hpZ1UK",
+      "endpoints": [
+        "https://github.com/gustavo-cunh/editorpromax/releases/latest/download/latest.json"
+      ]
     }
   }
 }

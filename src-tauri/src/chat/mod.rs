@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use crate::agents::CREATE_NO_WINDOW;
 use crate::pty::{Job, Status};
 use crate::workspace::history::HistoryMessage;
-use model::{Answer, ChatItem, ChatPatch, ChatState, Cx};
+use model::{Answer, ChatItem, ChatPatch, ChatState, Cx, UsageDelta};
 
 pub const PROTOCOLS: &[&str] = &["claude", "codex", "acp"];
 
@@ -58,6 +58,7 @@ pub trait ChatEvents: Send + Sync + 'static {
     fn status(&self, id: &str, status: Status, exit_code: Option<u32>);
     fn patch(&self, id: &str, rev: u64, patch: ChatPatch);
     fn native_id(&self, id: &str, native_id: &str);
+    fn usage(&self, id: &str, delta: UsageDelta);
 }
 
 struct Inner {
@@ -202,6 +203,9 @@ impl ChatManager {
         let _ = i.stdin.flush();
         for (rev, p) in i.cx.take_patches() {
             self.events.patch(&session.id, rev, p);
+        }
+        for u in std::mem::take(&mut i.cx.usage_events) {
+            self.events.usage(&session.id, u);
         }
         // As CLIs só gravam a conversa depois da primeira mensagem; antes disso não há o que retomar.
         if i.cx.native_id.is_some() && i.cx.state.items.iter().any(|x| x.kind == "user") {

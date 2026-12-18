@@ -42,6 +42,8 @@ export type ApprovalOption = { id: string, label: string,
  */
 kind: string, };
 
+export type Backup = { id: string, at: number, files: Array<string>, };
+
 export type BusConfirm = { messageId: number, workspaceId: string, from: string, to: string, text: string, };
 
 export type BusEntry = { id: number, workspaceId: string, at: number, 
@@ -49,6 +51,14 @@ export type BusEntry = { id: number, workspaceId: string, at: number,
  * message, reply, confirm, denied ou blocked.
  */
 kind: string, from: string, to: string, text: string, };
+
+export type Change = { path: string, oldPath: string | null, 
+/**
+ * new, modified, removed, renamed ou conflict.
+ */
+kind: string, };
+
+export type ChangeRef = { path: string, oldPath: string | null, };
 
 /**
  * Como conversar com a CLI sem terminal.
@@ -96,6 +106,32 @@ export type ChatUsage = { used: number, size: number, };
 
 export type Choice = { value: string, name: string, description: string, };
 
+export type CloneRequest = { 
+/**
+ * Escolhido pela interface, para acompanhar e cancelar.
+ */
+id: string, account: number, slug: string, dir: string, branch: string | null, shallow: boolean, parent: string | null, };
+
+export type ConflictFile = { path: string, 
+/**
+ * Falso quando aquele lado apagou o arquivo.
+ */
+hasMine: boolean, hasOther: boolean, };
+
+export type Conflicts = { 
+/**
+ * De onde vem o outro lado: github, line, kept ou other.
+ */
+source: string, 
+/**
+ * Nome da outra linha, quando `source` é line.
+ */
+name: string, 
+/**
+ * Dá para cancelar e voltar ao que era antes.
+ */
+canCancel: boolean, files: Array<ConflictFile>, };
+
 export type Conversation = { id: string, agentId: string, profileId: string, title: string, preview: string, updatedAt: number, };
 
 export type Detection = { agentId: string, path: string | null, version: string | null, };
@@ -110,6 +146,25 @@ diff: string, };
 
 export type FileEntry = { name: string, path: string, isDir: boolean, };
 
+/**
+ * Conta conectada. Não tem, nem pode ter, o token.
+ */
+export type GhAccount = { id: number, login: string, nick: string, avatar: string, 
+/**
+ * Identidade gravada nas versões salvas.
+ */
+name: string, email: string, };
+
+export type GhState = { 
+/**
+ * O app já tem o Client ID, então o login funciona.
+ */
+configured: boolean, gitInstalled: boolean, accounts: Array<GhAccount>, projectsDir: string, 
+/**
+ * O usuário já confirmou a pasta de projetos.
+ */
+dirChosen: boolean, };
+
 export type GitBranches = { current: string, local: Array<string>, remote: Array<string>, };
 
 export type GitChange = { path: string, oldPath: string | null, 
@@ -118,7 +173,11 @@ export type GitChange = { path: string, oldPath: string | null,
  */
 code: string, };
 
-export type GitDiff = { original: string, modified: string, };
+export type GitDiff = { 
+/**
+ * Nas imagens, os dois lados são endereços `data:` (vazio = não existe daquele lado).
+ */
+image: boolean, original: string, modified: string, };
 
 export type GitStatus = { isRepo: boolean, branch: string, upstream: string | null, ahead: number, behind: number, staged: Array<GitChange>, unstaged: Array<GitChange>, };
 
@@ -149,6 +208,20 @@ export type HistoryMessage = { role: string, text: string, };
 
 export type Install = { commands: Array<string>, docs: string, notes: string, };
 
+export type Kept = { id: string, at: number, text: string, };
+
+export type Lines = { current: string, local: Array<string>, 
+/**
+ * Existem no GitHub e ainda não aqui, sem o prefixo do remoto.
+ */
+remote: Array<string>, };
+
+export type LoginCode = { 
+/**
+ * O que o usuário digita no navegador. O código do dispositivo nunca sai do backend.
+ */
+code: string, url: string, minutes: number, };
+
 export type LoginDef = { args: Array<string>, hint: string, };
 
 /**
@@ -164,6 +237,14 @@ file: string,
  */
 register: Array<string>, note: string, };
 
+export type Message = { title: string, description: string, };
+
+export type NewRepo = { 
+/**
+ * Vazio = na própria conta; se não, o nome da organização.
+ */
+org: string, name: string, description: string, private: boolean, };
+
 export type NewSession = { workspaceId: string, agentId: string, 
 /**
  * Vazio = perfil em vigor no projeto.
@@ -178,6 +259,32 @@ nativeId: string | null, title: string | null,
  */
 chat: boolean | null, };
 
+export type Overview = { isRepo: boolean, 
+/**
+ * Vazio quando não há linha de trabalho ativa (HEAD solto).
+ */
+line: string, changes: Array<Change>, toSend: number, toReceive: number, 
+/**
+ * A linha de trabalho já existe no GitHub.
+ */
+published: boolean, 
+/**
+ * Tem algum endereço remoto, do GitHub ou não.
+ */
+hasRemote: boolean, 
+/**
+ * dono/projeto, se o remoto é do GitHub.
+ */
+slug: string | null, 
+/**
+ * merge, revert, rebase ou vazio.
+ */
+operation: string, 
+/**
+ * Título da última versão, se ainda pode ser desfeita.
+ */
+canUndo: string | null, hasVersions: boolean, email: string, };
+
 export type Profile = { id: string, agentId: string, name: string, color: string, dir: string | null, };
 
 export type ProfileDef = { 
@@ -186,7 +293,73 @@ export type ProfileDef = {
  */
 env: { [key in string]: string }, args: Array<string>, note: string, };
 
+export type ProjectState = { account: number | null, 
+/**
+ * Já escolheu uma conta ou a configuração do próprio computador.
+ */
+accountAsked: boolean, 
+/**
+ * O e-mail das versões não é de nenhuma conta conectada.
+ */
+strangeEmail: boolean, isRepo: boolean, 
+/**
+ * Vazio quando não há linha de trabalho ativa (HEAD solto).
+ */
+line: string, changes: Array<Change>, toSend: number, toReceive: number, 
+/**
+ * A linha de trabalho já existe no GitHub.
+ */
+published: boolean, 
+/**
+ * Tem algum endereço remoto, do GitHub ou não.
+ */
+hasRemote: boolean, 
+/**
+ * dono/projeto, se o remoto é do GitHub.
+ */
+slug: string | null, 
+/**
+ * merge, revert, rebase ou vazio.
+ */
+operation: string, 
+/**
+ * Título da última versão, se ainda pode ser desfeita.
+ */
+canUndo: string | null, hasVersions: boolean, email: string, };
+
+export type PullRequest = { number: number, title: string, author: string, 
+/**
+ * open, draft, merged ou closed.
+ */
+state: string, url: string, head: string, base: string, createdAt: string, };
+
+export type PullsView = { 
+/**
+ * Projeto que recebe os pedidos: o original, quando este é uma cópia.
+ */
+target: string, base: string, pulls: Array<PullRequest>, };
+
 export type Question = { id: string, text: string, multi: boolean, choices: Array<Choice>, };
+
+export type Repo = { slug: string, name: string, owner: string, description: string, private: boolean, fork: boolean, 
+/**
+ * Pode enviar versões direto para ele.
+ */
+canPush: boolean, defaultBranch: string, 
+/**
+ * Data ISO da última atividade.
+ */
+pushedAt: string, 
+/**
+ * Projeto de onde esta cópia saiu.
+ */
+parent: string | null, 
+/**
+ * Pasta no computador, se já foi baixado.
+ */
+local: string | null, };
+
+export type RepoPage = { repos: Array<Repo>, hasNext: boolean, };
 
 export type ResumeDef = { 
 /**
@@ -241,10 +414,28 @@ status: string, output: string, diffs: Array<FileDiff>, };
 /**
  * O que o backend avisa por conta própria.
  */
-export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, };
+export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, };
+
+export type Version = { id: string, author: string, at: number, title: string, description: string, sent: boolean, };
 
 export type Workspace = { id: string, path: string, name: string, 
 /**
  * JSON da interface (painéis, arquivos abertos); opaco para o backend.
  */
 uiState: string, };
+
+export type PromptItem = { id: string, workspaceId: string | null, title: string, category: string, body: string, updatedAt: number, };
+
+export type ProfileLimit = { agentId: string, profileId: string, tokenLimit: number, costLimitUsd: number, warnPct: number, };
+
+export type UsageBucket = { id: string, inputTokens: number, outputTokens: number, costUsd: number, };
+
+export type AccountUsage = { agentId: string, profileId: string, inputTokens: number, outputTokens: number, costUsd: number, limit: ProfileLimit | null, };
+
+export type LimitAlert = { agentId: string, profileId: string, pct: number, kind: string, suggestedProfileId: string | null, };
+
+export type UsageSummary = { totalInput: number, totalOutput: number, totalCostUsd: number, byAgent: Array<UsageBucket>, byAccount: Array<AccountUsage>, byProject: Array<UsageBucket>, limits: Array<ProfileLimit>, alerts: Array<LimitAlert>, };
+
+export type ProcessInfo = { pid: number, name: string, port: number | null, command: string, workspaceId: string | null, memoryMb: number, };
+
+export type CliUpdate = { agentId: string, name: string, current: string | null, latest: string | null, hasUpdate: boolean, updateCommand: string | null, error: string | null, };

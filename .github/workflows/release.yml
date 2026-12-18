@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri app & publish GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          EPM_GITHUB_CLIENT_ID: Ov23liYf5jhBHb51Ddtz
+        with:
+          tagName: v__VERSION__
+          releaseName: 'EditorProMax v__VERSION__'
+          releaseBody: |
+            ## EditorProMax v__VERSION__
+
+            Instaladores oficiais para Windows (NSIS `.exe` e `.msi`) e manifesto de atualização automática (`latest.json`).
+
+            ### Destaques
+            - Visual **MANGEKYOU** (modo escuro por padrão + modo claro opcional)
+            - Painel lateral direito de IAs (Claude Code, Codex, Gemini, OpenCode, Antigravity)
+            - Explorer com indicadores de status Git (estilo VS Code)
+            - Painel de Custos e Limites por agente, conta e projeto
+            - Biblioteca de Prompts e Instruções (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`)
+            - Preview integrado com recarga automática
+            - Gerenciador de Portas e Processos
+            - Atualização automática do app + verificador de versões das CLIs
+          releaseDraft: false
+          prerelease: false

@@ -4,9 +4,10 @@ import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, project } from './api'
 import { openChats } from './chat.svelte'
+import { gh } from './github.svelte'
 import type {
-  AgentDef, BusEntry, Conversation, Detection, FileEntry, GitChange, GitDiff, HistoryMessage, Profile, SessionInfo,
-  ShellInfo, StartMode, Status, UiEvent, Workspace,
+  AgentDef, BusEntry, Change, CliUpdate, Conversation, Detection, FileEntry, GitChange, GitDiff, HistoryMessage, Profile, ProjectState,
+  SessionInfo, ShellInfo, StartMode, Status, UiEvent, Workspace,
 } from './types'
 import { ask, attempt, confirm, toast } from './ui.svelte'
 
@@ -15,13 +16,14 @@ export const SYSTEM_PROFILE: Omit<Profile, 'agentId'> = {
   id: 'default', name: 'Sistema', color: '#7d8791', dir: null,
 }
 
-export type View = 'agents' | 'files' | 'search' | 'git' | 'history'
-export type Pane = { kind: 'session'; id: string } | { kind: 'editor' }
+export type View = 'agents' | 'files' | 'search' | 'git' | 'history' | 'prompts' | 'costs'
+export type Pane = { kind: 'session'; id: string } | { kind: 'editor' } | { kind: 'preview'; url: string }
+export type BottomTab = 'terminal' | 'bus' | 'processes'
 
 /** Uma aba do editor: arquivo, comparação do git ou transcrição de conversa. */
 export interface Doc {
   key: string
-  kind: 'file' | 'diff' | 'chat'
+  kind: 'file' | 'diff' | 'chat' | 'conflicts'
   path: string
   text: string
   saved: string
@@ -29,8 +31,8 @@ export interface Doc {
   /** O arquivo mudou no disco enquanto havia edição não salva. */
   conflict: boolean
   diff?: GitDiff
-  staged?: boolean
-  change?: GitChange
+  /** Complemento do nome na aba. */
+  note?: string
   chat?: { conversation: Conversation; messages: HistoryMessage[] }
   reveal?: { line: number; column: number }
 }
@@ -42,7 +44,8 @@ interface Saved {
   files?: string[]
   active?: string | null
   expanded?: string[]
-  bottom?: { open: boolean; tab: 'terminal' | 'bus'; terminal: string | null }
+  bottom?: { open: boolean; tab: BottomTab; terminal: string | null }
+  aiDock?: { open: boolean; sessionId: string | null; mode: 'session' | 'list' }
 }
 
 /** Estado isolado de uma aba de projeto. Só é preenchido quando a aba é aberta pela primeira vez. */
@@ -55,18 +58,30 @@ export class Project {
   runs = $state<Record<string, number>>({})
   /** Tamanho do painel de cada sessão, para o processo já nascer com ele. */
   sizes: Record<string, { cols: number; rows: number }> = {}
-  view = $state<View>('agents')
+  view = $state<View>('files')
   panes = $state<Pane[]>([])
   focused = $state(0)
   docs = $state<Doc[]>([])
   active = $state<string | null>(null)
   tree = $state<Record<string, FileEntry[]>>({})
   expanded = $state<string[]>([])
-  bottom = $state<{ open: boolean; tab: 'terminal' | 'bus'; terminal: string | null }>({
+  bottom = $state<{ open: boolean; tab: BottomTab; terminal: string | null }>({
     open: false, tab: 'terminal', terminal: null,
+  })
+  aiDock = $state<{ open: boolean; sessionId: string | null; mode: 'session' | 'list' }>({
+    open: true, sessionId: null, mode: 'list',
   })
   bus = $state<BusEntry[]>([])
   commitMessage = $state('')
+  git = $state<ProjectState | null>(null)
+  gitError = $state('')
+  /** Rascunho da próxima versão. */
+  draft = $state({ title: '', description: '' })
+  /** Caminhos desmarcados; o que não está aqui entra na versão. */
+  skipped = $state<string[]>([])
+  gitTab = $state<'changes' | 'history' | 'review'>('changes')
+  /** Nome da operação em andamento, para os botões. */
+  busy = $state('')
 
   constructor(ws: Workspace) {
     this.ws = ws
@@ -102,12 +117,18 @@ export class Project {
     }
     this.sessions = (await attempt(api.sessions(this.ws.id))) ?? []
     this.bus = (await attempt(api.busLog(this.ws.id))) ?? []
-    this.view = saved.view ?? 'agents'
+    this.view = saved.view && saved.view !== 'agents' ? saved.view : 'files'
     if (saved.bottom) this.bottom = saved.bottom
+    if (saved.aiDock) {
+      const valid = saved.aiDock.sessionId && this.session(saved.aiDock.sessionId) ? saved.aiDock.sessionId : (this.agentSessions.at(-1)?.id ?? null)
+      this.aiDock = { open: saved.aiDock.open, sessionId: valid, mode: valid ? saved.aiDock.mode : 'list' }
+    } else if (this.agentSessions.length) {
+      this.aiDock = { open: true, sessionId: this.agentSessions.at(-1)!.id, mode: 'session' }
+    }
     this.expanded = saved.expanded ?? []
     for (const path of saved.files ?? []) await this.loadFile(path).catch(() => {})
     this.active = this.docs.some((d) => d.key === saved.active) ? saved.active! : (this.docs[0]?.key ?? null)
-    this.panes = (saved.panes ?? []).filter((p) => (p.kind === 'editor' ? this.docs.length > 0 : !!this.session(p.id)))
+    this.panes = (saved.panes ?? []).filter((p) => (p.kind === 'editor' ? this.docs.length > 0 : p.kind === 'preview' ? true : !!this.session(p.id)))
     this.focused = Math.min(saved.focused ?? 0, Math.max(0, this.panes.length - 1))
     this.loaded = true
     await this.listDir('')
@@ -123,17 +144,86 @@ export class Project {
       active: this.doc?.kind === 'file' ? this.active : null,
       expanded: this.expanded,
       bottom: this.bottom,
+      aiDock: this.aiDock,
     }
     return JSON.stringify(saved)
+  }
+
+  // --- versões e GitHub ---
+
+  private reading = false
+  async refreshGit() {
+    if (this.reading) return
+    this.reading = true
+    try {
+      const g = await this.fs.gh.state()
+      // Só troca se mudou: evita redesenhar a lista a cada consulta.
+      if (JSON.stringify(g) !== JSON.stringify(this.git)) this.git = g
+      this.gitError = ''
+      if (this.skipped.length) this.skipped = this.skipped.filter((s) => g.changes.some((c) => c.path === s))
+    } catch (err) {
+      this.git = null
+      this.gitError = String(err)
+    } finally {
+      this.reading = false
+    }
+  }
+
+  /** Executa uma operação de versões: marca como ocupado, explica falhas e atualiza a situação. */
+  async act<T>(name: string, job: () => Promise<T>, done = ''): Promise<T | undefined> {
+    if (this.busy) return
+    this.busy = name
+    let ok = false
+    const r = await gh.run(async () => {
+      const v = await job()
+      ok = true
+      return v
+    }, this)
+    this.busy = ''
+    await this.refreshGit()
+    void this.syncDisk()
+    void this.refreshTree()
+    if (ok && done) toast(done)
+    return r
+  }
+
+  private putDiff(key: string, path: string, note: string, diff: GitDiff) {
+    const doc: Doc = { key, kind: 'diff', path, text: '', saved: '', mtime: 0, conflict: false, diff, note }
+    const i = this.docs.findIndex((d) => d.key === key)
+    if (i >= 0) this.docs[i] = doc
+    else this.docs.push(doc)
+    this.active = key
+    this.showEditor()
+  }
+  async openChange(c: Change) {
+    if (c.kind === 'conflict') return this.openConflicts()
+    const diff = await gh.run(() => this.fs.versions.changeDiff(c.path, c.oldPath), this)
+    if (diff) this.putDiff(`change:${c.path}`, c.path, '(alterações)', diff)
+  }
+  async openVersionFile(id: string, title: string, c: Change) {
+    const diff = await gh.run(() => this.fs.versions.diff(id, c.path, c.oldPath), this)
+    if (diff) this.putDiff(`version:${id}:${c.path}`, c.path, `(${title.slice(0, 24)})`, diff)
+  }
+  async openConflicts() {
+    if (!this.docs.some((d) => d.key === 'conflicts')) {
+      this.docs.push({ key: 'conflicts', kind: 'conflicts', path: 'Mudanças que se chocam', text: '', saved: '', mtime: 0, conflict: false })
+    }
+    this.active = 'conflicts'
+    this.showEditor()
   }
 
   // --- painéis ---
 
   show(pane: Pane, beside = false) {
     const same = this.panes.findIndex((p) =>
-      p.kind === 'editor' ? pane.kind === 'editor' : pane.kind === 'session' && p.id === pane.id,
+      p.kind === 'editor'
+        ? pane.kind === 'editor'
+        : p.kind === 'preview'
+          ? pane.kind === 'preview'
+          : pane.kind === 'session' && p.id === pane.id,
     )
     if (same >= 0) {
+      if (pane.kind === 'preview') this.panes[same] = pane
       this.focused = same
     } else if (beside || this.panes.length === 0) {
       this.panes.push(pane)
@@ -141,6 +231,27 @@ export class Project {
     } else {
       this.panes[this.focused] = pane
     }
+  }
+  openAgent(id: string) {
+    this.aiDock = { open: true, sessionId: id, mode: 'session' }
+  }
+  openPreview(url = 'http://localhost:5173') {
+    this.show({ kind: 'preview', url }, this.panes.length > 0)
+  }
+  async sendPromptToActive(text: string): Promise<boolean> {
+    const dockSession = this.aiDock.open && this.aiDock.sessionId ? this.session(this.aiDock.sessionId) : undefined
+    const focusedPane = this.panes[this.focused]
+    const target =
+      (dockSession && this.running(dockSession) ? dockSession : undefined) ??
+      (focusedPane?.kind === 'session' ? this.session(focusedPane.id) : undefined) ??
+      this.agentSessions.find((s) => this.running(s))
+    if (!target || !this.running(target)) return false
+    if (target.chat) {
+      await attempt(api.chat.prompt(target.id, text))
+    } else {
+      await attempt(api.sessionInput(target.id, text + '\r'))
+    }
+    return true
   }
   closePane(i: number) {
     this.panes.splice(i, 1)
@@ -161,8 +272,10 @@ export class Project {
     this.sessions.push(s)
     if (agentId === TERMINAL) {
       this.bottom = { open: true, tab: 'terminal', terminal: s.id }
+    } else if (beside) {
+      this.show({ kind: 'session', id: s.id }, true)
     } else {
-      this.show({ kind: 'session', id: s.id }, beside)
+      this.openAgent(s.id)
     }
     await this.start(s.id, mode)
     return s
@@ -230,6 +343,11 @@ export class Project {
     this.sessions = this.sessions.filter((x) => x.id !== id)
     const pane = this.panes.findIndex((p) => p.kind === 'session' && p.id === id)
     if (pane >= 0) this.closePane(pane)
+    if (this.aiDock.sessionId === id) {
+      const next = this.agentSessions.at(-1)?.id ?? null
+      this.aiDock.sessionId = next
+      if (!next) this.aiDock.mode = 'list'
+    }
     if (this.bottom.terminal === id) {
       this.bottom.terminal = this.terminals.at(-1)?.id ?? null
       if (!this.bottom.terminal) this.bottom.open = false
@@ -283,13 +401,7 @@ export class Project {
   async openDiff(change: GitChange, staged: boolean) {
     const diff = await attempt(this.fs.git.diff(change.path, change.oldPath, staged))
     if (!diff) return
-    const key = `diff:${staged}:${change.path}`
-    this.docs = this.docs.filter((d) => d.key !== key)
-    this.docs.push({
-      key, kind: 'diff', path: change.path, text: '', saved: '', mtime: 0, conflict: false, diff, staged, change,
-    })
-    this.active = key
-    this.showEditor()
+    this.putDiff(`diff:${staged}:${change.path}`, change.path, staged ? '(preparado)' : '(alterações)', diff)
   }
 
   async openChat(c: Conversation) {
@@ -380,6 +492,8 @@ export class Project {
 
 class App {
   ready = $state(false)
+  /** Aba inicial ("Nova aba"), aberta no lugar de um projeto. */
+  home = $state(false)
   projects = $state<Project[]>([])
   activeId = $state<string | null>(null)
   agents = $state<AgentDef[]>([])
@@ -389,9 +503,19 @@ class App {
   profiles = $state<Profile[]>([])
   /** Conta em vigor por agente (padrão) e por "agente:projeto". */
   active = $state<Record<string, string>>({})
+  /** Atualizações de CLIs e do próprio app. */
+  appVersion = $state('0.1.0')
+  cliUpdates = $state<CliUpdate[]>([])
+  checkingUpdates = $state(false)
+  appUpdateAvailable = $state<string | null>(null)
+  updatesDialog = $state(false)
+
+  get updateCount() {
+    return this.cliUpdates.filter((u) => u.hasUpdate).length + (this.appUpdateAvailable ? 1 : 0)
+  }
 
   get current() {
-    return this.projects.find((p) => p.ws.id === this.activeId)
+    return this.home ? undefined : this.projects.find((p) => p.ws.id === this.activeId)
   }
   agent(id: string) {
     return this.agents.find((a) => a.id === id)
@@ -418,10 +542,32 @@ class App {
     for (const err of catalog.errors) toast(`Arquivo de agente ignorado. ${err}`, true)
     this.profiles = profiles
     this.projects = list.map((w) => new Project(w))
-    await this.loadActive()
+    await Promise.all([this.loadActive(), gh.load()])
     this.ready = true
     if (list.length) await this.activate(list.some((w) => w.id === last) ? last! : list[0].id)
+    else this.home = true
     void this.detect()
+    void api.appVersion().then((v) => (this.appVersion = v)).catch(() => {})
+    void this.checkUpdates(true)
+  }
+
+  async checkUpdates(silent = false) {
+    if (this.checkingUpdates) return
+    this.checkingUpdates = true
+    try {
+      const cli = await api.checkCliUpdates().catch(() => [] as CliUpdate[])
+      this.cliUpdates = cli
+      try {
+        const { check } = await import('@tauri-apps/plugin-updater')
+        const upd = await check()
+        this.appUpdateAvailable = upd?.version ?? null
+      } catch {
+        // Updater ainda sem endpoint/pubkey configurado ou sem rede
+      }
+      if (!silent && this.updateCount === 0) toast('Tudo atualizado.')
+    } finally {
+      this.checkingUpdates = false
+    }
   }
 
   async detect() {
@@ -450,6 +596,8 @@ class App {
       }
     } else if (e.type === 'chat') {
       openChats.get(e.id)?.push(e.rev, e.patch)
+    } else if (e.type === 'clone') {
+      gh.progress(e.id, e.percent)
     } else if (e.type === 'busLog') {
       this.projects.find((p) => p.ws.id === e.entry.workspaceId)?.bus.push(e.entry)
     } else {
@@ -475,6 +623,7 @@ class App {
   // --- abas ---
 
   async activate(id: string) {
+    this.home = false
     this.activeId = id
     void api.setSetting('activeWorkspace', id)
     await this.current?.load()
@@ -488,16 +637,20 @@ class App {
 
   async addProject() {
     const path = await attempt(open({ directory: true, title: 'Abrir pasta de projeto' }))
-    if (typeof path === 'string') await this.openPath(path)
+    if (typeof path === 'string') return this.openPath(path)
   }
 
   async openPath(path: string) {
     const existing = this.projects.find((p) => p.ws.path.toLowerCase() === path.toLowerCase())
-    if (existing) return this.activate(existing.ws.id)
+    if (existing) {
+      await this.activate(existing.ws.id)
+      return existing
+    }
     const ws = await attempt(api.addWorkspace(path))
     if (!ws) return
     this.projects.push(new Project(ws))
     await this.activate(ws.id)
+    return this.current
   }
 
   async closeProject(p: Project) {
@@ -518,6 +671,7 @@ class App {
       const next = this.projects[Math.min(i, this.projects.length - 1)]
       this.activeId = null
       if (next) await this.activate(next.ws.id)
+      else this.home = true
     }
   }
 

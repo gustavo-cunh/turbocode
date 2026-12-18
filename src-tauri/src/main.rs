@@ -4,8 +4,17 @@
 use core_lib::agents::{AgentCatalog, Detection, ShellInfo};
 use core_lib::bus::BusEntry;
 use core_lib::chat::model::{Answer, ChatState};
+use core_lib::db::{ProfileLimit, PromptItem, UsageSummary};
+use core_lib::git::lines::{self, Conflicts, Lines};
+use core_lib::git::versions::{self, Backup, Change, ChangeRef, Kept, Message, Version};
 use core_lib::git::{self, GitBranches, GitDiff, GitStatus};
+use core_lib::github::api::{NewRepo, PullRequest, Repo, RepoPage};
+use core_lib::github::auth::LoginCode;
+use core_lib::github::{self, GhAccount};
+use core_lib::processes::{self, ProcessInfo};
 use core_lib::profiles::{self, Profile};
+use core_lib::projects::{self, CloneRequest, GhState, ProjectState, PullsView};
+use core_lib::updates::{self, CliUpdate};
 use core_lib::workspace::history::{Conversation, HistoryMessage};
 use core_lib::workspace::{self, FileContent, FileEntry, SearchHit, Workspace};
 use core_lib::{agents, bus, Core, NewSession, SessionInfo, StartMode, Ui, UiEvent};
@@ -297,11 +306,134 @@ in_workspace! {
     git_diff(path: String, old_path: Option<String>, staged: bool) -> GitDiff = |root| git::diff(root, &path, old_path.as_deref(), staged);
     git_branches() -> GitBranches = |root| git::branches(root);
     git_switch(branch: String, create: bool) -> () = |root| git::switch(root, &branch, create);
-    git_push() -> () = |root| git::push(root);
-    git_pull() -> () = |root| git::pull(root);
+    save_version(paths: Vec<String>, title: String, description: String) -> () = |root| versions::save(root, &paths, &title, &description);
+    undo_version() -> Message = |root| versions::undo(root);
+    discard_changes(changes: Vec<ChangeRef>) -> () = |root| versions::discard_safely(root, &changes);
+    discard_backups() -> Vec<Backup> = |root| versions::backups(root);
+    restore_backup(id: String) -> () = |root| versions::restore_backup(root, &id);
+    keep_changes() -> () = |root| versions::keep(root);
+    kept_changes() -> Vec<Kept> = |root| versions::kept(root);
+    restore_kept(id: String) -> () = |root| versions::restore_kept(root, &id);
+    version_history(skip: u32) -> Vec<Version> = |root| versions::history(root, skip);
+    version_files(id: String) -> Vec<Change> = |root| versions::version_files(root, &id);
+    version_diff(id: String, path: String, old_path: Option<String>) -> GitDiff = |root| versions::version_diff(root, &id, &path, old_path.as_deref());
+    change_diff(path: String, old_path: Option<String>) -> GitDiff = |root| versions::change_diff(root, &path, old_path.as_deref());
+    go_back(id: String) -> () = |root| versions::go_back(root, &id);
+    lines_list() -> Lines = |root| lines::lines(root);
+    change_line(name: String, create: bool, set_aside: bool) -> String = |root| lines::change_line(root, &name, create, set_aside);
+    delete_line(name: String, force: bool) -> () = |root| lines::delete_line(root, &name, force);
+    join_line(name: String) -> () = |root| lines::join(root, &name);
+    conflict_list() -> Conflicts = |root| lines::conflicts(root);
+    conflict_diff(path: String) -> GitDiff = |root| lines::conflict_diff(root, &path);
+    resolve_conflict(path: String, how: String) -> () = |root| lines::resolve_conflict(root, &path, &how);
+    conclude_conflict() -> () = |root| lines::conclude(root);
+    cancel_join() -> () = |root| lines::cancel_join(root);
+}
+
+// --- GitHub ---
+
+macro_rules! github {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty = |$core:ident| $body:expr;)*) => {$(
+        #[tauri::command]
+        async fn $name(app: App<'_> $(, $arg: $ty)*) -> Res<$ret> {
+            let $core = app.inner().clone();
+            bg(move || $body).await
+        }
+    )*};
+}
+
+github! {
+    gh_state() -> GhState = |core| core.gh_state();
+    gh_set_client_id(client_id: String) -> () = |core| github::auth::set_client_id(&core.db, &client_id);
+    gh_login_start() -> LoginCode = |core| core.auth.start(&core.db);
+    gh_login_finish() -> GhAccount = |core| core.auth.finish(&core.db);
+    gh_login_cancel() -> () = |core| { core.auth.cancel(); Ok(()) };
+    gh_update_account(account: GhAccount) -> () = |core| core.update_account(account);
+    gh_remove_account(id: u64) -> bool = |core| core.remove_gh_account(id);
+    gh_repos(account: u64, page: u32) -> RepoPage = |core| core.repos(account, page);
+    gh_repo(account: u64, link: String) -> Repo = |core| core.repo(account, &link);
+    gh_fork(account: u64, slug: String) -> Repo = |core| core.fork(account, &slug);
+    gh_clone(args: CloneRequest) -> String = |core| core.clone_repo(args);
+    gh_cancel_clone(id: String) -> () = |core| { core.clones.cancel(&id); Ok(()) };
+    install_git() -> () = |_core| projects::install_git();
+    project_state(workspace_id: String) -> ProjectState = |core| core.project_state(&workspace_id);
+    project_account(workspace_id: String, account: Option<u64>) -> () = |core| core.set_project_account(&core.root(&workspace_id)?, account);
+    project_fetch(workspace_id: String) -> () = |core| core.with_git(&workspace_id, lines::fetch);
+    project_update(workspace_id: String, rebase: bool) -> () = |core| core.with_git(&workspace_id, |root, env| lines::update(root, env, rebase));
+    project_send(workspace_id: String) -> () = |core| core.with_git(&workspace_id, lines::send);
+    project_publish(workspace_id: String, account: u64, repo: NewRepo) -> () = |core| core.publish(&workspace_id, account, repo);
+    project_pulls(workspace_id: String) -> PullsView = |core| core.pulls(&workspace_id);
+    project_create_pull(workspace_id: String, title: String, body: String, base: String) -> PullRequest = |core| core.create_pull(&workspace_id, &title, &body, &base);
+}
+
+// --- custos, prompts, processos e atualizações ---
+
+#[tauri::command]
+fn usage_summary(app: App, period_days: u32) -> Res<UsageSummary> {
+    app.db.usage_summary(period_days).map_err(e)
+}
+
+#[tauri::command]
+fn set_profile_limit(app: App, limit: ProfileLimit) -> Res<()> {
+    app.db.set_profile_limit(&limit).map_err(e)
+}
+
+#[tauri::command]
+fn clear_usage_log(app: App) -> Res<()> {
+    app.db.clear_usage_log().map_err(e)
+}
+
+#[tauri::command]
+fn list_prompts(app: App, workspace_id: Option<String>) -> Res<Vec<PromptItem>> {
+    app.db.list_prompts(workspace_id.as_deref()).map_err(e)
+}
+
+#[tauri::command]
+fn save_prompt(app: App, prompt: PromptItem) -> Res<()> {
+    app.db.save_prompt(&prompt).map_err(e)
+}
+
+#[tauri::command]
+fn delete_prompt(app: App, id: String) -> Res<()> {
+    app.db.delete_prompt(&id).map_err(e)
+}
+
+#[tauri::command]
+async fn list_processes(app: App<'_>, workspace_id: Option<String>) -> Res<Vec<ProcessInfo>> {
+    let core = app.inner().clone();
+    bg(move || {
+        let ws: Vec<(String, String)> = core.db.workspaces()?.into_iter().map(|w| (w.id, w.path)).collect();
+        processes::list_processes(&ws, workspace_id.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn kill_process(pid: u32) -> Res<()> {
+    bg(move || processes::kill_process(pid)).await
+}
+
+#[tauri::command]
+fn app_version() -> String {
+    updates::app_version()
+}
+
+#[tauri::command]
+async fn check_cli_updates(app: App<'_>) -> Res<Vec<CliUpdate>> {
+    let core = app.inner().clone();
+    bg(move || {
+        let defs = core.reload_agents().agents;
+        let dets = core.detect();
+        Ok(updates::check_cli_updates(&defs, &dets))
+    })
+    .await
 }
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--git-credential") {
+        return git::credentials::helper(&args.next().unwrap_or_default());
+    }
     if std::env::args().any(|a| a == "--mcp-stdio") {
         return bus::mcp::stdio_bridge();
     }
@@ -319,6 +451,7 @@ fn main() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let dir = match data_override {
                 Some(d) => d,
@@ -337,7 +470,18 @@ fn main() {
             bus_log, resolve_confirm, history, conversation,
             list_dir, read_file, write_file, stat_files, create_entry, rename_entry, recycle_entry, search_files,
             git_status, git_init, git_stage, git_unstage, git_discard, git_commit, git_diff, git_branches,
-            git_switch, git_push, git_pull,
+            git_switch,
+            save_version, undo_version, discard_changes, discard_backups, restore_backup, keep_changes, kept_changes,
+            restore_kept, version_history, version_files, version_diff, change_diff, go_back, lines_list, change_line,
+            delete_line, join_line, conflict_list, conflict_diff, resolve_conflict, conclude_conflict, cancel_join,
+            gh_state, gh_set_client_id, gh_login_start, gh_login_finish, gh_login_cancel, gh_update_account,
+            gh_remove_account, gh_repos, gh_repo, gh_fork, gh_clone, gh_cancel_clone, install_git, project_state,
+            project_account, project_fetch, project_update, project_send, project_publish, project_pulls,
+            project_create_pull,
+            usage_summary, set_profile_limit, clear_usage_log,
+            list_prompts, save_prompt, delete_prompt,
+            list_processes, kill_process,
+            app_version, check_cli_updates,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o EditorProMax");

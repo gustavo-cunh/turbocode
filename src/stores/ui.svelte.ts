@@ -1,3 +1,5 @@
+import { plain } from './text.svelte'
+
 // Diálogos, menus e avisos: um de cada por vez, desenhados por src/ui/Overlays.svelte.
 
 export interface Choice<T = string> {
@@ -10,6 +12,9 @@ export interface Dialog {
   title: string
   text?: string
   detail?: string
+  /** Detalhe técnico, recolhido em "Ver detalhes". */
+  more?: string
+  cancel?: string
   input?: { value: string; placeholder?: string }
   choices: Choice[]
   resolve: (r: { value: string | null; input: string }) => void
@@ -41,12 +46,12 @@ export async function confirm(title: string, text: string, label: string, danger
   return (await ask({ title, text, choices: [{ label, value: 'ok', kind: danger ? 'danger' : 'primary' }] })) === 'ok'
 }
 
-export function prompt(title: string, value = '', placeholder = ''): Promise<string | null> {
+export function prompt(title: string, value = '', placeholder = '', label = 'OK'): Promise<string | null> {
   return new Promise((done) =>
     ui.dialogs.push({
       title,
       input: { value, placeholder },
-      choices: [{ label: 'OK', value: 'ok', kind: 'primary' }],
+      choices: [{ label, value: 'ok', kind: 'primary' }],
       resolve: (r) => done(r.value && r.input.trim() ? r.input.trim() : null),
     }),
   )
@@ -76,6 +81,6 @@ export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
   try {
     return await p
   } catch (err) {
-    toast(String(err instanceof Error ? err.message : err), true)
+    toast(plain(err), true)
   }
 }

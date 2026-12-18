@@ -1,13 +1,25 @@
 //! Source control via `git.exe`: respeita hooks, credenciais, SSH, assinatura e autocrlf do usuário.
 
-use anyhow::{anyhow, bail, Result};
+#[cfg(test)]
+mod tests;
+
+pub mod clone;
+pub mod credentials;
+pub mod lines;
+pub mod versions;
+
+use anyhow::{bail, Result};
+use base64::Engine;
 use serde::Serialize;
 use std::io::Write;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use ts_rs::TS;
 
 use crate::agents::CREATE_NO_WINDOW;
+use crate::github::coded;
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +48,8 @@ pub struct GitChange {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "types.ts")]
 pub struct GitDiff {
+    /// Nas imagens, os dois lados são endereços `data:` (vazio = não existe daquele lado).
+    pub image: bool,
     pub original: String,
     pub modified: String,
 }
@@ -49,49 +63,116 @@ pub struct GitBranches {
     pub remote: Vec<String>,
 }
 
-fn run_bytes(root: &str, args: &[&str], stdin: Option<&str>) -> Result<Vec<u8>> {
-    let mut child = Command::new("git")
-        .args(["-c", "core.quotepath=false", "-c", "core.longpaths=true"])
-        .args(args)
-        .current_dir(root)
+/// Onde está o git. Procura de novo enquanto não achar: ele pode ser instalado com o app aberto.
+pub fn find_git() -> Option<PathBuf> {
+    static FOUND: Mutex<Option<PathBuf>> = Mutex::new(None);
+    let mut found = FOUND.lock().unwrap();
+    if found.is_none() {
+        *found = crate::agents::find("git");
+    }
+    found.clone()
+}
+
+fn command() -> Result<Command> {
+    let mut cmd = Command::new(find_git().ok_or_else(|| coded("NO_GIT", ""))?);
+    cmd.args(["-c", "core.quotepath=false", "-c", "core.longpaths=true"])
         // Sem terminal para digitar senha: falha com mensagem em vez de travar.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // Mensagens em inglês, que `explain` reconhece.
+        .env("LC_ALL", "C.UTF-8")
+        .creation_flags(CREATE_NO_WINDOW);
+    Ok(cmd)
+}
+
+/// Transforma a saída do git num erro que a interface sabe explicar. O texto original vai no detalhe.
+fn explain(text: &str) -> anyhow::Error {
+    const KNOWN: &[(&str, &str)] = &[
+        ("CONFLICT (", "CONFLICT"),
+        ("fix conflicts", "CONFLICT"),
+        ("unmerged files", "CONFLICT"),
+        ("needs merge", "CONFLICT"),
+        ("GH013", "SECRET"),
+        ("push protection", "SECRET"),
+        ("GH001", "BIG_FILE"),
+        ("GH006", "PROTECTED"),
+        ("protected branch", "PROTECTED"),
+        ("without `workflow` scope", "WORKFLOW"),
+        ("SAML SSO", "SSO"),
+        ("fetch first", "REJECTED"),
+        ("non-fast-forward", "REJECTED"),
+        ("Could not resolve host", "OFFLINE"),
+        ("Failed to connect", "OFFLINE"),
+        ("Connection was reset", "OFFLINE"),
+        ("Authentication failed", "AUTH"),
+        ("could not read Username", "AUTH"),
+        ("could not read Password", "AUTH"),
+        ("credential helper", "AUTH"),
+        ("Repository not found", "NOT_FOUND"),
+        ("returned error: 403", "FORBIDDEN"),
+        ("would be overwritten", "OVERWRITE"),
+        ("index.lock", "BUSY"),
+        ("dubious ownership", "OWNERSHIP"),
+        ("not fully merged", "NOT_MERGED"),
+        ("tell me who you are", "IDENTITY"),
+        ("auto-detect email", "IDENTITY"),
+        ("empty ident", "IDENTITY"),
+        ("unrelated histories", "UNRELATED"),
+        ("Filename too long", "LONG_PATH"),
+        ("No space left", "DISK"),
+        ("nothing to commit", "NOTHING"),
+        ("no changes added to commit", "NOTHING"),
+        ("Remote branch", "NO_BRANCH"),
+    ];
+    coded(KNOWN.iter().find(|(t, _)| text.contains(t)).map_or("GIT", |(_, c)| c), text)
+}
+
+fn run_with(root: &str, args: &[&str], stdin: Option<&str>, env: &[(String, String)]) -> Result<Vec<u8>> {
+    let mut child = command()?
+        .args(args)
+        .current_dir(root)
+        .envs(env.iter().cloned())
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|_| anyhow!("git não encontrado. Instale com: winget install Git.Git"))?;
+        .spawn()?;
     if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
         pipe.write_all(text.as_bytes())?;
     }
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
-        bail!("{}", err.trim());
+        let text = [&out.stderr, &out.stdout].map(|b| String::from_utf8_lossy(b).trim().to_string()).join("\n");
+        return Err(explain(text.trim()));
     }
     Ok(out.stdout)
 }
 
 fn run(root: &str, args: &[&str]) -> Result<String> {
-    Ok(String::from_utf8_lossy(&run_bytes(root, args, None)?).into_owned())
+    Ok(String::from_utf8_lossy(&run_with(root, args, None, &[])?).into_owned())
 }
 
 pub fn status(root: &str) -> Result<GitStatus> {
-    // Só vale se a pasta do projeto é a raiz do repositório ou está dentro de um.
-    if run(root, &["rev-parse", "--is-inside-work-tree"]).is_err() {
-        return Ok(GitStatus::default());
-    }
-    // `.` e relativo à pasta atual: funciona quando a aba é um subdiretório do repositório.
-    let prefix = run(root, &["rev-parse", "--show-prefix"])?.trim().to_string();
+    Ok(status_and_dir(root)?.map(|(s, _)| s).unwrap_or_default())
+}
+
+/// Situação e pasta `.git`. `None` = a pasta não está num repositório.
+fn status_and_dir(root: &str) -> Result<Option<(GitStatus, PathBuf)>> {
+    let info = match run(root, &["rev-parse", "--absolute-git-dir", "--is-inside-work-tree", "--show-prefix"]) {
+        Ok(info) => info,
+        Err(e) if ["@NO_GIT", "@OWNERSHIP"].iter().any(|c| e.to_string().starts_with(c)) => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let mut info = info.lines();
+    let (dir, inside, prefix) = (info.next(), info.next(), info.next().unwrap_or_default());
+    let Some(dir) = dir.filter(|_| inside == Some("true")) else { return Ok(None) };
+    // `.` é relativo à pasta atual: funciona quando a aba é um subdiretório do repositório.
     let raw = run(root, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--", "."])?;
-    Ok(parse_status(&raw, &prefix))
+    Ok(Some((parse_status(&raw, prefix), dir.into())))
 }
 
 fn parse_status(raw: &str, prefix: &str) -> GitStatus {
     let mut s = GitStatus { is_repo: true, ..Default::default() };
+    let mut compared = false;
     let rel = |p: &str| p.strip_prefix(prefix).unwrap_or(p).to_string();
     let mut parts = raw.split('\0');
     while let Some(l) = parts.next() {
@@ -103,6 +184,7 @@ fn parse_status(raw: &str, prefix: &str) -> GitStatus {
                 } else if let Some(u) = rest.strip_prefix("branch.upstream ") {
                     s.upstream = Some(u.into());
                 } else if let Some((a, b)) = rest.strip_prefix("branch.ab ").and_then(|ab| ab.split_once(' ')) {
+                    compared = true;
                     s.ahead = a.trim_start_matches('+').parse().unwrap_or(0);
                     s.behind = b.trim_start_matches('-').parse().unwrap_or(0);
                 }
@@ -127,6 +209,10 @@ fn parse_status(raw: &str, prefix: &str) -> GitStatus {
             _ => {}
         }
     }
+    // Configurado, mas ainda não existe no remoto (projeto vazio ou linha apagada lá).
+    if !compared {
+        s.upstream = None;
+    }
     s
 }
 
@@ -136,10 +222,14 @@ pub fn init(root: &str) -> Result<()> {
 
 /// Caminhos por stdin: sem limite de tamanho da linha de comando e sem interpretar curingas.
 fn with_paths(root: &str, args: &[&str], paths: &[String]) -> Result<()> {
+    with_paths_env(root, args, paths, &[])
+}
+
+fn with_paths_env(root: &str, args: &[&str], paths: &[String], env: &[(String, String)]) -> Result<()> {
     let mut all = vec!["--literal-pathspecs"];
     all.extend(args);
     all.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-    run_bytes(root, &all, Some(&paths.join("\0"))).map(drop)
+    run_with(root, &all, Some(&paths.join("\0")), env).map(drop)
 }
 
 pub fn stage(root: &str, paths: &[String]) -> Result<()> {
@@ -170,26 +260,55 @@ pub fn commit(root: &str, message: &str) -> Result<()> {
     if message.trim().is_empty() {
         bail!("escreva a mensagem do commit");
     }
-    run_bytes(root, &["commit", "-F", "-"], Some(message)).map(drop)
+    run_with(root, &["commit", "-q", "-F", "-"], Some(message), &[]).map(drop)
 }
 
 pub fn diff(root: &str, path: &str, old_path: Option<&str>, staged: bool) -> Result<GitDiff> {
-    let show = |spec: String| run(root, &["show", "--textconv", &spec]).unwrap_or_default();
-    let old = old_path.unwrap_or(path);
-    let (original, modified) = if staged {
-        (show(format!("HEAD:./{old}")), show(format!(":./{path}")))
+    let index = format!(":./{path}");
+    if staged {
+        diff_of(root, path, Side::Git(&format!("HEAD:./{}", old_path.unwrap_or(path))), Side::Git(&index))
     } else {
-        let disk = match crate::workspace::read_file(root, path) {
-            Ok(f) => f.text,
-            Err(e) if crate::workspace::resolve(root, path)?.exists() => return Err(e),
-            Err(_) => String::new(),
-        };
-        (show(format!(":./{path}")), disk)
-    };
-    if original.contains('\0') || modified.contains('\0') {
-        bail!("{path} é binário");
+        diff_of(root, path, Side::Git(&index), Side::Disk)
     }
-    Ok(GitDiff { original, modified })
+}
+
+/// Um lado da comparação: um objeto do git (`HEAD:./arquivo`) ou o arquivo em disco.
+enum Side<'a> {
+    Git(&'a str),
+    Disk,
+}
+
+const MAX_DIFF: usize = 10 * 1024 * 1024;
+
+fn diff_of(root: &str, path: &str, before: Side, after: Side) -> Result<GitDiff> {
+    let load = |side: Side| -> Result<Vec<u8>> {
+        let bytes = match side {
+            // Falha = o arquivo não existe daquele lado.
+            Side::Git(spec) => run_with(root, &["show", "--textconv", spec], None, &[]).unwrap_or_default(),
+            Side::Disk => match crate::workspace::resolve(root, path)? {
+                p if p.is_file() => std::fs::read(p)?,
+                _ => vec![],
+            },
+        };
+        if bytes.len() > MAX_DIFF { Err(coded("BIG_DIFF", path)) } else { Ok(bytes) }
+    };
+    let (a, b) = (load(before)?, load(after)?);
+    let ext = path.rsplit('.').next().unwrap_or_default().to_lowercase();
+    let mime = match ext.as_str() {
+        "png" | "gif" | "webp" | "bmp" | "avif" => ext.as_str(),
+        "jpg" | "jpeg" => "jpeg",
+        "ico" => "x-icon",
+        _ => "",
+    };
+    if !mime.is_empty() {
+        let url = |b: Vec<u8>| match b.is_empty() {
+            true => String::new(),
+            false => format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b)),
+        };
+        return Ok(GitDiff { image: true, original: url(a), modified: url(b) });
+    }
+    let text = |b: Vec<u8>| String::from_utf8(b).ok().filter(|t| !t.contains('\0')).ok_or_else(|| coded("BINARY", path));
+    Ok(GitDiff { image: false, original: text(a)?, modified: text(b)? })
 }
 
 pub fn branches(root: &str) -> Result<GitBranches> {
@@ -207,6 +326,15 @@ pub fn branches(root: &str) -> Result<GitBranches> {
     })
 }
 
+pub fn add_remote(root: &str, name: &str, url: &str) -> Result<()> {
+    run(root, &["remote", "add", name, url]).map(drop)
+}
+
+/// O projeto remoto já tem alguma linha de trabalho.
+pub fn has_remote_lines(dir: &str, url: &str, env: &[(String, String)]) -> bool {
+    run_with(dir, &["ls-remote", "--heads", url], None, env).is_ok_and(|out| !out.is_empty())
+}
+
 pub fn switch(root: &str, branch: &str, create: bool) -> Result<()> {
     if branch.starts_with('-') {
         bail!("nome de branch inválido");
@@ -221,20 +349,8 @@ pub fn switch(root: &str, branch: &str, create: bool) -> Result<()> {
     .map(drop)
 }
 
-pub fn push(root: &str) -> Result<()> {
-    if status(root)?.upstream.is_some() {
-        run(root, &["push"]).map(drop)
-    } else {
-        run(root, &["push", "-u", "origin", "HEAD"]).map(drop)
-    }
-}
-
-pub fn pull(root: &str) -> Result<()> {
-    run(root, &["pull", "--ff-only"]).map(drop)
-}
-
 #[cfg(test)]
-mod tests {
+mod basic_tests {
     use super::*;
 
     #[test]

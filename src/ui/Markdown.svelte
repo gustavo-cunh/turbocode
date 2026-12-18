@@ -59,15 +59,16 @@
   .md :global(ul), .md :global(ol) { padding-left: 22px; }
   .md :global(li) { margin: 3px 0; }
   .md :global(li:has(> input)) { list-style: none; margin-left: -20px; }
-  .md :global(a) { color: var(--accent); text-underline-offset: 2px; }
-  .md :global(code) { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 4px; background: var(--raised); }
-  .md :global(figure) { border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: #121417; }
-  .md :global(figcaption) { display: flex; justify-content: space-between; padding: 4px 10px; font-size: 11.5px; color: var(--muted); background: var(--panel); }
+  .md :global(a) { color: var(--blood-400); text-underline-offset: 2px; }
+  .md :global(code) { font-family: var(--font-mono); font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); }
+  .md :global(figure) { border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; background: var(--code-bg); }
+  .md :global(figcaption) { display: flex; justify-content: space-between; align-items: center; padding: 5px 10px; font-family: var(--font-mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); background: var(--surface-1); border-bottom: 1px solid var(--border); }
   .md :global(figcaption button:hover) { color: var(--text); }
   .md :global(pre) { margin: 0; padding: 10px 12px; overflow-x: auto; line-height: 1.5; }
-  .md :global(pre code) { padding: 0; background: none; overflow-wrap: normal; }
-  .md :global(blockquote) { padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
+  .md :global(pre code) { padding: 0; background: none; border: 0; overflow-wrap: normal; }
+  .md :global(blockquote) { padding-left: 12px; border-left: 2px solid var(--blood-500); color: var(--text-2); }
   .md :global(table) { display: block; overflow-x: auto; border-collapse: collapse; }
-  .md :global(th), .md :global(td) { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
-  .md :global(hr) { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  .md :global(th), .md :global(td) { padding: 5px 10px; border: 1px solid var(--border); text-align: left; }
+  .md :global(th) { background: var(--surface-2); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); }
+  .md :global(hr) { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 </style>

@@ -1,8 +1,10 @@
 // Única porta de saída para o backend. Os nomes espelham os comandos em src-tauri/src/main.rs.
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
-  AgentCatalog, Answer, BusEntry, ChatState, Conversation, Detection, FileContent, FileEntry, GitBranches, GitDiff, GitStatus,
-  HistoryMessage, NewSession, Profile, SearchHit, SessionInfo, ShellInfo, StartMode, Workspace,
+  AgentCatalog, Answer, Backup, BusEntry, Change, ChangeRef, ChatState, CliUpdate, CloneRequest, Conflicts, Conversation, Detection,
+  FileContent, FileEntry, GhAccount, GhState, GitBranches, GitDiff, GitStatus, HistoryMessage, Kept, Lines, LoginCode, Message,
+  NewRepo, NewSession, ProcessInfo, Profile, ProfileLimit, ProjectState, PromptItem, PullRequest, PullsView, Repo, RepoPage,
+  SearchHit, SessionInfo, ShellInfo, StartMode, UsageSummary, Version, Workspace,
 } from './types'
 
 export const api = {
@@ -66,6 +68,37 @@ export const api = {
     invoke<[Conversation[], string[]]>('history', { workspaceId, query, deep }),
   conversation: (workspaceId: string, c: Conversation) =>
     invoke<HistoryMessage[]>('conversation', { workspaceId, agentId: c.agentId, profileId: c.profileId, id: c.id }),
+
+  usageSummary: (periodDays: number) => invoke<UsageSummary>('usage_summary', { periodDays }),
+  setProfileLimit: (limit: ProfileLimit) => invoke<void>('set_profile_limit', { limit }),
+  clearUsageLog: () => invoke<void>('clear_usage_log'),
+
+  listPrompts: (workspaceId: string | null) => invoke<PromptItem[]>('list_prompts', { workspaceId }),
+  savePrompt: (prompt: PromptItem) => invoke<void>('save_prompt', { prompt }),
+  deletePrompt: (id: string) => invoke<void>('delete_prompt', { id }),
+
+  listProcesses: (workspaceId: string | null) => invoke<ProcessInfo[]>('list_processes', { workspaceId }),
+  killProcess: (pid: number) => invoke<void>('kill_process', { pid }),
+
+  appVersion: () => invoke<string>('app_version'),
+  checkCliUpdates: () => invoke<CliUpdate[]>('check_cli_updates'),
+}
+
+/** Contas e projetos no GitHub. Os tokens ficam no backend: nada aqui os recebe. */
+export const github = {
+  state: () => invoke<GhState>('gh_state'),
+  setClientId: (clientId: string) => invoke<void>('gh_set_client_id', { clientId }),
+  startLogin: () => invoke<LoginCode>('gh_login_start'),
+  finishLogin: () => invoke<GhAccount>('gh_login_finish'),
+  cancelLogin: () => invoke<void>('gh_login_cancel'),
+  updateAccount: (account: GhAccount) => invoke<void>('gh_update_account', { account }),
+  removeAccount: (id: number) => invoke<boolean>('gh_remove_account', { id }),
+  repos: (account: number, page: number) => invoke<RepoPage>('gh_repos', { account, page }),
+  repo: (account: number, link: string) => invoke<Repo>('gh_repo', { account, link }),
+  fork: (account: number, slug: string) => invoke<Repo>('gh_fork', { account, slug }),
+  clone: (args: CloneRequest) => invoke<string>('gh_clone', { args }),
+  cancelClone: (id: string) => invoke<void>('gh_cancel_clone', { id }),
+  installGit: () => invoke<void>('install_git'),
 }
 
 /** Comandos que trabalham na pasta de um projeto. */
@@ -91,7 +124,44 @@ export const project = (workspaceId: string) => ({
       invoke<GitDiff>('git_diff', { workspaceId, path, oldPath, staged }),
     branches: () => invoke<GitBranches>('git_branches', { workspaceId }),
     switch: (branch: string, create: boolean) => invoke<void>('git_switch', { workspaceId, branch, create }),
-    push: () => invoke<void>('git_push', { workspaceId }),
-    pull: () => invoke<void>('git_pull', { workspaceId }),
+  },
+  versions: {
+    save: (paths: string[], title: string, description: string) =>
+      invoke<void>('save_version', { workspaceId, paths, title, description }),
+    undo: () => invoke<Message>('undo_version', { workspaceId }),
+    discard: (changes: ChangeRef[]) => invoke<void>('discard_changes', { workspaceId, changes }),
+    backups: () => invoke<Backup[]>('discard_backups', { workspaceId }),
+    restoreBackup: (id: string) => invoke<void>('restore_backup', { workspaceId, id }),
+    keep: () => invoke<void>('keep_changes', { workspaceId }),
+    kept: () => invoke<Kept[]>('kept_changes', { workspaceId }),
+    restoreKept: (id: string) => invoke<void>('restore_kept', { workspaceId, id }),
+    history: (skip: number) => invoke<Version[]>('version_history', { workspaceId, skip }),
+    files: (id: string) => invoke<Change[]>('version_files', { workspaceId, id }),
+    diff: (id: string, path: string, oldPath: string | null) => invoke<GitDiff>('version_diff', { workspaceId, id, path, oldPath }),
+    changeDiff: (path: string, oldPath: string | null) => invoke<GitDiff>('change_diff', { workspaceId, path, oldPath }),
+    goBack: (id: string) => invoke<void>('go_back', { workspaceId, id }),
+  },
+  lines: {
+    list: () => invoke<Lines>('lines_list', { workspaceId }),
+    change: (name: string, create: boolean, setAside: boolean) =>
+      invoke<string>('change_line', { workspaceId, name, create, setAside }),
+    remove: (name: string, force: boolean) => invoke<void>('delete_line', { workspaceId, name, force }),
+    join: (name: string) => invoke<void>('join_line', { workspaceId, name }),
+    conflicts: () => invoke<Conflicts>('conflict_list', { workspaceId }),
+    conflictDiff: (path: string) => invoke<GitDiff>('conflict_diff', { workspaceId, path }),
+    resolve: (path: string, how: 'mine' | 'other' | 'manual') => invoke<void>('resolve_conflict', { workspaceId, path, how }),
+    conclude: () => invoke<void>('conclude_conflict', { workspaceId }),
+    cancel: () => invoke<void>('cancel_join', { workspaceId }),
+  },
+  gh: {
+    state: () => invoke<ProjectState>('project_state', { workspaceId }),
+    setAccount: (account: number | null) => invoke<void>('project_account', { workspaceId, account }),
+    fetch: () => invoke<void>('project_fetch', { workspaceId }),
+    update: (rebase: boolean) => invoke<void>('project_update', { workspaceId, rebase }),
+    send: () => invoke<void>('project_send', { workspaceId }),
+    publish: (account: number, repo: NewRepo) => invoke<void>('project_publish', { workspaceId, account, repo }),
+    pulls: () => invoke<PullsView>('project_pulls', { workspaceId }),
+    createPull: (title: string, body: string, base: string) =>
+      invoke<PullRequest>('project_create_pull', { workspaceId, title, body, base }),
   },
 })

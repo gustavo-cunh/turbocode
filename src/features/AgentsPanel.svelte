@@ -56,7 +56,9 @@
       { label: 'Encerrar e remover', danger: true, run: () => p.remove(s.id) },
     ])
   }
-  const visible = (id: string) => p.panes.some((x) => x.kind === 'session' && x.id === id)
+  const visible = (id: string) =>
+    (p.aiDock.open && p.aiDock.mode === 'session' && p.aiDock.sessionId === id) ||
+    p.panes.some((x) => x.kind === 'session' && x.id === id)
 </script>
 
 <div class="panel-head">
@@ -68,10 +70,14 @@
 <div class="scroll">
   {#each agents as a (a.id)}
     {@const prof = app.profile(app.activeProfile(a.id, p.ws.id))}
+    {@const upd = app.cliUpdates.find((u) => u.agentId === a.id && u.hasUpdate)}
     <section class:off={missing(a)}>
       <div class="agent">
         <span class="logo" style:color={a.color} aria-hidden="true">{a.icon}</span>
         <button class="name ell" title={app.detected[a.id]?.version ?? ''} onclick={() => (ui.agentDialog = a.id)}>{a.name}</button>
+        {#if upd}
+          <button class="pill warn upd-pill tnum" title="Nova versão v{upd.latest} disponível" onclick={() => (app.updatesDialog = true)}>↑ v{upd.latest}</button>
+        {/if}
         {#if missing(a)}
           <button class="btn small" onclick={() => (ui.agentDialog = a.id)}>Instalar</button>
         {:else}
@@ -90,7 +96,7 @@
       {#each p.sessions.filter((s) => s.agentId === a.id) as s (s.id)}
         {@const sp = app.profile(s.profileId)}
         <div class="item" class:sel={visible(s.id)} role="presentation" oncontextmenu={(e) => sessionMenu(e, s)}>
-          <button class="open" onclick={(e) => p.show({ kind: 'session', id: s.id }, e.ctrlKey)} ondblclick={() => rename(s)}>
+          <button class="open" onclick={(e) => (e.ctrlKey ? p.show({ kind: 'session', id: s.id }, true) : p.openAgent(s.id))} ondblclick={() => rename(s)}>
             <StatusDot status={s.status} />
             <span class="ell grow">{s.title}</span>
             {#if app.multiAccount(a)}<span class="badge ell" style:--c={sp.color}>{sp.name}</span>{/if}
@@ -108,18 +114,32 @@
 </div>
 
 <style>
-  section { padding: 4px 0 8px; }
-  section + section { border-top: 1px solid #262a2f; padding-top: 8px; }
-  .off .logo, .off .name { opacity: 0.5; }
-  .agent { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 12px; }
-  .logo { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; border: 1.5px solid currentColor; font-weight: 700; font-size: 11px; flex: none; }
-  .name { flex: 1; text-align: left; font-weight: 600; padding: 2px; }
-  .small { padding: 2px 9px; }
-  .acct { display: flex; align-items: center; gap: 5px; max-width: 130px; padding: 2px 5px 2px 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; color: #bcc3ca; }
-  .acct:hover { background: var(--hover); }
-  .acct.solo { border-color: transparent; color: var(--muted); }
-  .sw { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  section { padding: 5px 0 8px; }
+  section + section { border-top: 1px solid var(--border); padding-top: 8px; }
+  .off .logo, .off .name { opacity: 0.45; }
+  .agent { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 12px; }
+  .logo {
+    width: 22px; height: 22px; display: grid; place-items: center;
+    border-radius: 6px; border: 1.5px solid currentColor; background: var(--surface-2);
+    font-family: var(--font-mono); font-weight: 700; font-size: 11px; flex: none;
+  }
+  .name { flex: 1; text-align: left; font-weight: 600; font-size: 13px; letter-spacing: -0.01em; padding: 2px; }
+  .small { padding: 3px 9px; font-size: 11px; }
+  .upd-pill { padding: 1px 6px; font-size: 9.5px; flex: none; cursor: pointer; }
+  .acct {
+    display: flex; align-items: center; gap: 5px; max-width: 130px; padding: 2px 7px;
+    border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2);
+    font-size: 11.5px; color: var(--text-2); transition: background-color 120ms ease, color 120ms ease;
+  }
+  .acct:hover { background: var(--surface-3); color: var(--text); }
+  .acct.solo { border-color: transparent; background: transparent; color: var(--text-3); }
+  .sw { width: 7px; height: 7px; border-radius: 50%; flex: none; }
   .item { padding-left: 20px; }
   .open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; text-align: left; }
-  :global(.badge) { max-width: 100px; flex: none; padding: 0 7px; border-radius: 8px; font-size: 11px; line-height: 17px; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); }
+  :global(.badge) {
+    max-width: 100px; flex: none; padding: 1px 7px; border-radius: 999px;
+    font-family: var(--font-mono); font-size: 10px; line-height: 16px; letter-spacing: 0.04em;
+    color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+    background: color-mix(in srgb, var(--c) 10%, transparent);
+  }
 </style>

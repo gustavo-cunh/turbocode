@@ -60,16 +60,30 @@
 </section>
 
 <style>
-  .card { border: 1px solid #6d5a37; border-left: 3px solid var(--wait); border-radius: 8px; background: var(--raised); padding: 12px 14px; }
-  h3 { font-size: 13.5px; overflow-wrap: anywhere; }
-  pre { margin: 8px 0 0; padding: 8px 10px; max-height: 200px; overflow: auto; background: #121417; border-radius: 6px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .card {
+    border: 1px solid var(--warn-border);
+    border-left: 3px solid var(--warn);
+    border-radius: var(--radius-card);
+    background: var(--surface-1);
+    padding: 12px 14px;
+  }
+  h3 { font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  pre {
+    margin: 8px 0 0; padding: 8px 10px; max-height: 200px; overflow: auto;
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-control);
+    font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  }
   .plan { margin-top: 8px; max-height: 46vh; overflow: auto; }
-  .diffs { margin: 8px 0 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .diffs { margin: 8px 0 0; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; }
   fieldset { border: 0; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-  legend { padding: 0; margin-bottom: 6px; }
-  .choice { display: grid; text-align: left; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-  .choice:hover { background: var(--hover); }
-  .choice.on { border-color: var(--accent); background: #24312f; }
+  legend { padding: 0; margin-bottom: 6px; font-weight: 500; }
+  .choice {
+    display: grid; text-align: left; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-2);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .choice:hover { background: var(--surface-3); border-color: var(--border-strong); }
+  .choice.on { border-color: color-mix(in srgb, var(--blood-500) 60%, transparent); background: var(--blood-900); }
   .choice b { font-weight: 600; }
   .acts { justify-content: flex-end; flex-wrap: wrap; margin-top: 12px; }
 </style>

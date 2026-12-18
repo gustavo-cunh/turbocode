@@ -160,6 +160,13 @@ pub struct Answer {
     pub note: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UsageDelta {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
 /// Entregue aos adaptadores a cada chamada. Junta o que mudou, o que enviar à CLI e o id da conversa.
 #[derive(Default)]
 pub struct Cx {
@@ -167,6 +174,7 @@ pub struct Cx {
     pub out: Vec<Value>,
     pub patches: Vec<ChatPatch>,
     pub native_id: Option<String>,
+    pub usage_events: Vec<UsageDelta>,
     meta_changed: bool,
     seq: u64,
 }
@@ -179,6 +187,12 @@ impl Cx {
     pub fn meta(&mut self) -> &mut ChatMeta {
         self.meta_changed = true;
         &mut self.state.meta
+    }
+
+    pub fn record_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
+        if input_tokens > 0 || output_tokens > 0 || cost_usd > 0.0 {
+            self.usage_events.push(UsageDelta { input_tokens, output_tokens, cost_usd });
+        }
     }
 
     pub fn next_id(&mut self, prefix: &str) -> String {

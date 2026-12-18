@@ -33,13 +33,14 @@
 </div>
 
 <style>
-  .opt { display: flex; align-items: center; gap: 6px; padding: 6px 12px; color: var(--muted); }
+  .opt { display: flex; align-items: center; gap: 6px; padding: 6px 12px; color: var(--text-2); font-size: 12px; }
+  .opt input { accent-color: var(--blood-500); }
   .log { padding: 0 12px 10px; user-select: text; }
-  .e { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; padding: 5px 0; border-top: 1px solid #24282d; }
-  .e p { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; color: #bcc3ca; max-height: 160px; overflow: auto; }
-  time { font: 11px var(--mono); }
-  .k { font-size: 11px; color: var(--muted); }
-  .k.reply { color: var(--accent); }
-  .k.confirm { color: var(--wait); }
-  .k.denied, .k.blocked { color: var(--bad); }
+  .e { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; padding: 6px 0; border-top: 1px solid var(--border); }
+  .e p { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); max-height: 160px; overflow: auto; }
+  time { font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-3); }
+  .k { font-family: var(--font-mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }
+  .k.reply { color: var(--ok); }
+  .k.confirm { color: var(--warn); }
+  .k.denied, .k.blocked { color: var(--down); }
 </style>

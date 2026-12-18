@@ -56,10 +56,10 @@
     <p class="empty">Nada encontrado. Arquivos do .gitignore ficam de fora.</p>
   {/if}
   {#each groups as [path, list] (path)}
-    <p class="file ell" title={path}>{path} <span class="muted">{list.length}</span></p>
+    <p class="file ell" title={path}>{path} <span class="muted tnum">{list.length}</span></p>
     {#each list as h}
       <button class="item" title={h.text} onclick={() => p.openFile(h.path, { line: h.line, column: h.column })}>
-        <span class="muted n">{h.line}</span><span class="ell code">{h.text.trim()}</span>
+        <span class="muted n tnum">{h.line}</span><span class="ell code">{h.text.trim()}</span>
       </button>
     {/each}
   {/each}
@@ -67,9 +67,10 @@
 </div>
 
 <style>
-  .box { padding: 0 12px 10px; display: flex; flex-wrap: wrap; gap: 6px 14px; }
-  label { display: flex; align-items: center; gap: 5px; color: var(--muted); }
-  .file { padding: 7px 12px 2px; font-weight: 600; }
-  .n { min-width: 28px; text-align: right; font: 11px var(--mono); }
-  .code { font: 12px var(--mono); }
+  .box { padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 6px 14px; border-bottom: 1px solid var(--border); }
+  label { display: flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 12px; }
+  label input { accent-color: var(--blood-500); }
+  .file { padding: 8px 12px 2px; font-weight: 600; font-size: 12.5px; color: var(--text); }
+  .n { min-width: 28px; text-align: right; font: 11px var(--font-mono); color: var(--text-3); }
+  .code { font: 12px var(--font-mono); }
 </style>

@@ -13,6 +13,7 @@ use super::Bus;
 pub const ENV_URL: &str = "EPM_BUS_URL";
 pub const ENV_TOKEN: &str = "EPM_BUS_TOKEN";
 const PROTOCOL: &str = "2025-06-18";
+pub const CREDENTIAL_PATH: &str = "/git-credential";
 const MAX_BODY: u64 = 1024 * 1024;
 
 const INSTRUCTIONS: &str = "Permite conversar com os outros agentes de código abertos no mesmo projeto do \
@@ -20,15 +21,18 @@ EditorProMax. Use list_agents para ver quem está disponível, send_to_agent par
 wait_for_reply para esperar o resultado. Ao receber uma mensagem de outro agente, faça o que foi pedido e \
 responda com reply.";
 
+/// Responde ao helper do git: bilhete -> credencial no formato do git, se ainda valer.
+pub type Credentials = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// Sobe o servidor numa porta livre e devolve a URL.
-pub fn serve(bus: Arc<Bus>) -> Result<String> {
+pub fn serve(bus: Arc<Bus>, credentials: Credentials) -> Result<String> {
     let server = Server::http("127.0.0.1:0").map_err(|e| anyhow!("servidor MCP: {e}"))?;
     let port = server.server_addr().to_ip().ok_or_else(|| anyhow!("servidor MCP sem porta"))?.port();
     std::thread::Builder::new().name("mcp".into()).spawn(move || {
         for req in server.incoming_requests() {
-            let bus = bus.clone();
+            let (bus, credentials) = (bus.clone(), credentials.clone());
             // Uma thread por pedido: wait_for_reply fica bloqueado por até 50 s.
-            let _ = std::thread::Builder::new().name("mcp-req".into()).spawn(move || handle(&bus, req));
+            let _ = std::thread::Builder::new().name("mcp-req".into()).spawn(move || handle(&bus, &credentials, req));
         }
     })?;
     Ok(format!("http://127.0.0.1:{port}/mcp"))
@@ -38,7 +42,7 @@ fn header<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
     req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
 }
 
-fn handle(bus: &Bus, mut req: Request) {
+fn handle(bus: &Bus, credentials: &Credentials, mut req: Request) {
     let status = |code: u16| Response::from_string("").with_status_code(code);
     // Navegadores mandam Origin; nenhuma página deve conseguir falar com os agentes.
     if header(&req, "Origin").is_some() {
@@ -46,6 +50,13 @@ fn handle(bus: &Bus, mut req: Request) {
         return;
     }
     let token = header(&req, "Authorization").and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").to_string();
+    if req.url() == CREDENTIAL_PATH {
+        let _ = match credentials(&token) {
+            Some(answer) if *req.method() == Method::Post => req.respond(Response::from_string(answer)),
+            _ => req.respond(status(401)),
+        };
+        return;
+    }
     if !bus.authorized(&token) {
         let _ = req.respond(status(401));
         return;
@@ -205,7 +216,7 @@ fn offline(line: &str) -> String {
 }
 
 /// Cliente HTTP mínimo: só fala com o nosso próprio servidor local.
-fn post(url: &str, token: &str, body: &str) -> Result<String> {
+pub(crate) fn post(url: &str, token: &str, body: &str) -> Result<String> {
     let rest = url.strip_prefix("http://").ok_or_else(|| anyhow!("URL inválida"))?;
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let mut s = TcpStream::connect(host)?;
@@ -231,7 +242,7 @@ mod tests {
     #[test]
     fn http_com_token_e_ferramentas() {
         let (bus, _, a, b) = crate::bus::tests::setup();
-        let url = serve(bus).unwrap();
+        let url = serve(bus, Arc::new(|t| (t == "bilhete").then(|| "password=x".into()))).unwrap();
         let rpc = |token: &str, method: &str, params: Value| {
             post(&url, token, &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string())
                 .map(|r| serde_json::from_str::<Value>(&r).unwrap())
@@ -244,6 +255,9 @@ mod tests {
         let r = rpc(&b, "tools/call", json!({"name": "check_inbox", "arguments": {}})).unwrap();
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("ação"));
         assert_eq!(post(&url, &a, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap(), "");
+        let cred = url.replace("/mcp", CREDENTIAL_PATH);
+        assert_eq!(post(&cred, "bilhete", "").unwrap(), "password=x");
+        assert!(post(&cred, &a, "").is_err(), "o token do barramento não abre credenciais");
         let r = rpc(&a, "nada", json!({})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
     }

@@ -53,7 +53,7 @@
     {@const a = app.agent(c.agentId)}
     {@const prof = app.profile(c.profileId)}
     <button class="c" onclick={() => p.openChat(c)}>
-      <span class="row"><strong class="ell grow">{c.title || 'Sem título'}</strong><span class="muted">{when(c.updatedAt)}</span></span>
+      <span class="row"><strong class="ell grow">{c.title || 'Sem título'}</strong><span class="muted tnum when">{when(c.updatedAt)}</span></span>
       <span class="row">
         <span style:color={a?.color}>{a?.name}</span>
         {#if a && app.multiAccount(a)}<span class="badge ell" style:--c={prof.color}>{prof.name}</span>{/if}
@@ -68,10 +68,12 @@
 </div>
 
 <style>
-  .box { display: grid; gap: 8px; padding: 0 12px 10px; }
-  label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); }
-  .c { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; padding: 7px 12px; text-align: left; border-top: 1px solid #24282d; }
-  .c:hover { background: var(--hover); }
-  .c strong { font-weight: 600; }
-  .bad { color: var(--bad); }
+  .box { display: grid; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--text-2); font-size: 12px; }
+  label input { accent-color: var(--blood-500); }
+  .c { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; width: 100%; padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); transition: background-color 120ms ease; }
+  .c:hover { background: var(--surface-2); }
+  .c strong { font-weight: 600; font-size: 13px; color: var(--text); }
+  .when { font-size: 11px; color: var(--text-3); }
+  .bad { color: var(--down); }
 </style>

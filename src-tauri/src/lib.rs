@@ -6,8 +6,12 @@ pub mod bus;
 pub mod chat;
 pub mod db;
 pub mod git;
+pub mod github;
+pub mod processes;
 pub mod profiles;
+pub mod projects;
 pub mod pty;
+pub mod updates;
 pub mod workspace;
 
 use anyhow::{anyhow, ensure, Context, Result};
@@ -40,6 +44,8 @@ pub enum UiEvent {
     Status { id: String, status: Status, exit_code: Option<u32> },
     BusLog { entry: BusEntry },
     BusConfirm { request: BusConfirm },
+    /// Andamento de um projeto sendo baixado, de 0 a 100.
+    Clone { id: String, percent: u32 },
     Chat {
         id: String,
         #[ts(type = "number")]
@@ -92,6 +98,9 @@ pub struct Core {
     pub chats: ChatManager,
     pub bus: Arc<Bus>,
     pub data_dir: PathBuf,
+    pub auth: github::auth::Auth,
+    pub clones: git::clone::Clones,
+    tickets: projects::Tickets,
     catalog: RwLock<AgentCatalog>,
     mcp_url: String,
     hub: Arc<Hub>,
@@ -114,6 +123,7 @@ impl pty::PtyEvents for Hub {
         if exit_code.is_some() {
             if let Some(core) = self.core() {
                 core.bus.unregister(id);
+                core.tickets.end_session(id);
             }
         }
         self.ui.emit(UiEvent::Status { id: id.into(), status, exit_code });
@@ -136,6 +146,28 @@ impl chat::ChatEvents for Hub {
             let _ = core.db.save_session(&rec);
         }
     }
+
+    fn usage(&self, id: &str, delta: chat::model::UsageDelta) {
+        let Some(core) = self.core() else { return };
+        let Ok(rec) = core.record(id) else { return };
+        let profile = rec.profile_id.as_deref().unwrap_or(profiles::SYSTEM);
+        let cost = if delta.cost_usd > 0.0 {
+            delta.cost_usd
+        } else {
+            estimate_cost(&rec.agent_id, delta.input_tokens, delta.output_tokens)
+        };
+        let _ = core.db.record_usage(&rec.workspace_id, &rec.id, &rec.agent_id, profile, delta.input_tokens, delta.output_tokens, cost);
+    }
+}
+
+fn estimate_cost(agent_id: &str, input: u64, output: u64) -> f64 {
+    let (in_rate, out_rate) = match agent_id {
+        "claude" => (3.0, 15.0),
+        "codex" => (2.5, 10.0),
+        "gemini" => (1.25, 5.0),
+        _ => (2.0, 8.0),
+    };
+    (input as f64 / 1_000_000.0) * in_rate + (output as f64 / 1_000_000.0) * out_rate
 }
 
 impl bus::Host for Hub {
@@ -192,7 +224,9 @@ impl Core {
         let db = Db::open(&data_dir.join("editorpromax.db")).context("não foi possível abrir o banco")?;
         let hub = Arc::new(Hub { ui, core: OnceLock::new() });
         let bus = Bus::new(db.setting("bus.alwaysConfirm")?.as_deref() == Some("1"));
-        let mcp_url = bus::mcp::serve(bus.clone())?;
+        let weak = Arc::downgrade(&hub);
+        let credentials = move |ticket: &str| weak.upgrade()?.core()?.credential(ticket);
+        let mcp_url = bus::mcp::serve(bus.clone(), Arc::new(credentials))?;
         let core = Arc::new(Core {
             ptys: PtyManager::new(hub.clone()),
             chats: ChatManager::new(hub.clone()),
@@ -200,6 +234,9 @@ impl Core {
             db,
             bus: bus.clone(),
             data_dir,
+            auth: Default::default(),
+            clones: Default::default(),
+            tickets: Default::default(),
             mcp_url,
             hub: hub.clone(),
         });
@@ -336,6 +373,8 @@ impl Core {
         };
         if rec.shell == "wsl" {
             cross_to_wsl(&mut env);
+        } else {
+            env.extend(self.session_git_env(&rec.id, &cwd));
         }
         self.ptys.spawn(SpawnSpec {
             id: rec.id,
@@ -372,6 +411,8 @@ impl Core {
         };
         if shell == "wsl" {
             cross_to_wsl(&mut env);
+        } else {
+            env.extend(self.session_git_env(&rec.id, &cwd));
         }
         self.chats.spawn(ChatSpec {
             id: rec.id,

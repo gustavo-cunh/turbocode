@@ -335,10 +335,18 @@ impl Adapter for Codex {
             }
             "thread/tokenUsage/updated" => {
                 let u = &p["tokenUsage"];
+                let last_in = u["last"]["inputTokens"].as_u64().unwrap_or(0);
+                let last_out = u["last"]["outputTokens"].as_u64().unwrap_or(0);
+                let total = u["last"]["totalTokens"].as_u64().unwrap_or(last_in + last_out);
                 cx.meta().usage = ChatUsage {
-                    used: u["last"]["totalTokens"].as_u64().unwrap_or(0),
+                    used: total,
                     size: u["modelContextWindow"].as_u64().unwrap_or(0),
                 };
+                if last_in > 0 || last_out > 0 {
+                    cx.record_usage(last_in, last_out, 0.0);
+                } else if total > 0 {
+                    cx.record_usage(total, 0, 0.0);
+                }
             }
             "serverRequest/resolved" => {
                 let key = format!("rpc-{}", p["requestId"]);

@@ -24,7 +24,19 @@
     folder: 'M3 6h6l2 2h10v11H3z',
     up: 'M12 19V5M6 11l6-6 6 6',
     arrowdown: 'M12 5v14M6 13l6 6 6-6',
+    person: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20c1-4 4-6 8-6s7 2 8 6',
+    lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
+    copy: 'M9 9h11v11H9zM5 15V4h11',
+    cloud: 'M7 18a4 4 0 0 1 0-8 5 5 0 0 1 10-1 4 4 0 0 1 0 9z',
+    home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
     edit: 'M5 19l1-4L16 5l3 3L9 18z',
+    sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+    moon: 'M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z',
+    book: 'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5zM8 7h8M8 11h6',
+    gauge: 'M12 14l4-4M4 16a8 8 0 1 1 16 0H4z',
+    globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+    server: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01',
+    download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   }
   export type IconName = keyof typeof paths
 </script>
@@ -33,5 +45,5 @@
   let { name, size = 16 }: { name: IconName; size?: number } = $props()
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>

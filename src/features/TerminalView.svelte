@@ -13,8 +13,24 @@
   import { openUrl } from '@tauri-apps/plugin-opener'
   import '@xterm/xterm/css/xterm.css'
   import { TERMINAL, type Project } from '../stores/app.svelte'
+  import { theme } from '../stores/theme.svelte'
   import { api } from '../stores/api'
   import type { SessionInfo } from '../stores/types'
+
+  const termTheme = (dark: boolean) =>
+    dark
+      ? {
+          background: '#060608', foreground: '#ededf0', cursor: '#e11d2e', selectionBackground: '#e11d2e44',
+          black: '#111116', red: '#f85149', green: '#3fb950', yellow: '#e3a008', blue: '#8e8ea0', magenta: '#ff3b4a',
+          cyan: '#a1a1aa', white: '#ededf0', brightBlack: '#63636e', brightRed: '#ff6b6b', brightGreen: '#56d364',
+          brightYellow: '#f2be42', brightBlue: '#b4b4c4', brightMagenta: '#ff6b78', brightCyan: '#d4d4dc', brightWhite: '#ffffff',
+        }
+      : {
+          background: '#f6f6f7', foreground: '#0e0e12', cursor: '#c8102e', selectionBackground: '#c8102e30',
+          black: '#0e0e12', red: '#dc2626', green: '#15803d', yellow: '#b45309', blue: '#52525b', magenta: '#c8102e',
+          cyan: '#3f3f46', white: '#e7e7ec', brightBlack: '#6e6e78', brightRed: '#e11d2e', brightGreen: '#16a34a',
+          brightYellow: '#d97706', brightBlue: '#71717a', brightMagenta: '#e11d2e', brightCyan: '#52525b', brightWhite: '#ffffff',
+        }
 
   let { p, s, focused = false }: { p: Project; s: SessionInfo; focused?: boolean } = $props()
   let host: HTMLDivElement
@@ -32,18 +48,13 @@
     }
     if (!startedRunning) return
     const t = new Terminal({
-      fontFamily: "'Cascadia Mono', Consolas, monospace",
+      fontFamily: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Consolas, monospace",
       fontSize: 13,
       scrollback: 5000,
       cursorBlink: true,
       allowProposedApi: false,
       windowsPty: { backend: 'conpty', buildNumber: 22621 },
-      theme: {
-        background: '#16181b', foreground: '#d9dde1', cursor: '#6fb3a8', selectionBackground: '#3d5a5688',
-        black: '#23272c', red: '#e5736b', green: '#7fbf7a', yellow: '#e3b05b', blue: '#6ea3e0', magenta: '#b892dc',
-        cyan: '#6fb3a8', white: '#d9dde1', brightBlack: '#7a838d', brightRed: '#f08d86', brightGreen: '#98d393',
-        brightYellow: '#f0c579', brightBlue: '#8bb9ee', brightMagenta: '#cbaae9', brightCyan: '#8ccbc1', brightWhite: '#ffffff',
-      },
+      theme: termTheme(theme.dark),
     })
     const fit = new FitAddon()
     t.loadAddon(fit)
@@ -111,6 +122,9 @@
   $effect(() => {
     if (focused) term?.focus()
   })
+  $effect(() => {
+    if (term) term.options.theme = termTheme(theme.dark)
+  })
 </script>
 
 <div class="wrap">
@@ -134,6 +148,6 @@
   /* O ajuste de tamanho desconta o espaçamento do .xterm, não o do pai. */
   .host :global(.xterm) { padding: 6px 0 0 10px; background: var(--bg); }
   .host :global(.xterm-viewport), .host :global(.xterm-scrollable-element) { background: var(--bg) !important; }
-  .over { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--raised); border-top: 1px solid var(--line); }
-  .over.solid { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
+  .over { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--surface-1); border-top: 1px solid var(--border); }
+  .over.solid { order: -1; border-top: 0; border-bottom: 1px solid var(--border); }
 </style>

@@ -89,6 +89,14 @@ impl Claude {
         if let Some(size) = size {
             cx.meta().usage.size = size;
         }
+        let u = &msg["usage"];
+        let inp: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+            .iter()
+            .filter_map(|k| u[k].as_u64())
+            .sum();
+        let out = u["output_tokens"].as_u64().unwrap_or(0);
+        let cost = msg["total_cost_usd"].as_f64().unwrap_or(0.0);
+        cx.record_usage(inp, out, cost);
         let failed = msg["is_error"] == true || s(msg, "subtype").starts_with("error");
         if self.interrupted {
             cx.say("notice", "Interrompido.");

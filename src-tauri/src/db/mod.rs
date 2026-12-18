@@ -2,12 +2,92 @@
 
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+use ts_rs::TS;
 
 use crate::bus::BusEntry;
 use crate::profiles::Profile;
 use crate::workspace::{SessionRecord, Workspace};
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct PromptItem {
+    pub id: String,
+    pub workspace_id: Option<String>,
+    pub title: String,
+    pub category: String,
+    pub body: String,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct ProfileLimit {
+    pub agent_id: String,
+    pub profile_id: String,
+    #[ts(type = "number")]
+    pub token_limit: u64,
+    pub cost_limit_usd: f64,
+    pub warn_pct: u32,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct UsageBucket {
+    pub id: String,
+    #[ts(type = "number")]
+    pub input_tokens: u64,
+    #[ts(type = "number")]
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct AccountUsage {
+    pub agent_id: String,
+    pub profile_id: String,
+    #[ts(type = "number")]
+    pub input_tokens: u64,
+    #[ts(type = "number")]
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+    pub limit: Option<ProfileLimit>,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct LimitAlert {
+    pub agent_id: String,
+    pub profile_id: String,
+    pub pct: u32,
+    pub kind: String,
+    pub suggested_profile_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct UsageSummary {
+    #[ts(type = "number")]
+    pub total_input: u64,
+    #[ts(type = "number")]
+    pub total_output: u64,
+    pub total_cost_usd: f64,
+    pub by_agent: Vec<UsageBucket>,
+    pub by_account: Vec<AccountUsage>,
+    pub by_project: Vec<UsageBucket>,
+    pub limits: Vec<ProfileLimit>,
+    pub alerts: Vec<LimitAlert>,
+}
 
 pub struct Db(Mutex<Connection>);
 
@@ -32,6 +112,34 @@ CREATE TABLE IF NOT EXISTS bus_log (
   kind TEXT NOT NULL, from_name TEXT NOT NULL, to_name TEXT NOT NULL, text TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bus_log_ws ON bus_log(workspace_id, id);
+CREATE TABLE IF NOT EXISTS usage_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  workspace_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  profile_id TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS usage_log_at ON usage_log(at);
+CREATE TABLE IF NOT EXISTS profile_limits (
+  agent_id TEXT NOT NULL,
+  profile_id TEXT NOT NULL,
+  token_limit INTEGER NOT NULL DEFAULT 0,
+  cost_limit_usd REAL NOT NULL DEFAULT 0,
+  warn_pct INTEGER NOT NULL DEFAULT 80,
+  PRIMARY KEY (agent_id, profile_id)
+);
+CREATE TABLE IF NOT EXISTS prompts (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 ";
 
 fn session_row(r: &Row) -> rusqlite::Result<SessionRecord> {
@@ -185,6 +293,14 @@ impl Db {
         Ok(self.c().query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
+    /// Configurações cuja chave começa com `prefix`, sem o prefixo.
+    pub fn settings(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT substr(key, length(?1) + 1), value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?;
+        let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
         match value {
             Some(v) => self.c().execute(
@@ -226,5 +342,232 @@ impl Db {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // --- prompts ---
+
+    pub fn list_prompts(&self, workspace_id: Option<&str>) -> Result<Vec<PromptItem>> {
+        let c = self.c();
+        let mut st = match workspace_id {
+            Some(_) => c.prepare(
+                "SELECT id, workspace_id, title, category, body, updated_at FROM prompts
+                 WHERE workspace_id IS NULL OR workspace_id = ?1 ORDER BY updated_at DESC",
+            )?,
+            None => c.prepare(
+                "SELECT id, workspace_id, title, category, body, updated_at FROM prompts
+                 ORDER BY updated_at DESC",
+            )?,
+        };
+        let map_row = |r: &Row| {
+            Ok(PromptItem {
+                id: r.get(0)?,
+                workspace_id: r.get(1)?,
+                title: r.get(2)?,
+                category: r.get(3)?,
+                body: r.get(4)?,
+                updated_at: r.get(5)?,
+            })
+        };
+        let rows = match workspace_id {
+            Some(ws) => st.query_map([ws], map_row)?.collect::<rusqlite::Result<Vec<_>>>()?,
+            None => st.query_map([], map_row)?.collect::<rusqlite::Result<Vec<_>>>()?,
+        };
+        Ok(rows)
+    }
+
+    pub fn save_prompt(&self, p: &PromptItem) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO prompts (id, workspace_id, title, category, body, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET
+               workspace_id = excluded.workspace_id,
+               title = excluded.title,
+               category = excluded.category,
+               body = excluded.body,
+               updated_at = excluded.updated_at",
+            params![p.id, p.workspace_id, p.title, p.category, p.body, p.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_prompt(&self, id: &str) -> Result<()> {
+        self.c().execute("DELETE FROM prompts WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // --- uso, custos e limites ---
+
+    pub fn record_usage(
+        &self,
+        workspace_id: &str,
+        session_id: &str,
+        agent_id: &str,
+        profile_id: &str,
+        input_tokens: u64,
+        output_tokens: u64,
+        cost_usd: f64,
+    ) -> Result<()> {
+        if input_tokens == 0 && output_tokens == 0 && cost_usd <= 0.0 {
+            return Ok(());
+        }
+        self.c().execute(
+            "INSERT INTO usage_log (at, workspace_id, session_id, agent_id, profile_id, input_tokens, output_tokens, cost_usd)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![crate::now_ms(), workspace_id, session_id, agent_id, profile_id, input_tokens as i64, output_tokens as i64, cost_usd],
+        )?;
+        Ok(())
+    }
+
+    pub fn profile_limits(&self) -> Result<Vec<ProfileLimit>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT agent_id, profile_id, token_limit, cost_limit_usd, warn_pct FROM profile_limits")?;
+        let rows = st.query_map([], |r| {
+            Ok(ProfileLimit {
+                agent_id: r.get(0)?,
+                profile_id: r.get(1)?,
+                token_limit: r.get::<_, i64>(2)?.max(0) as u64,
+                cost_limit_usd: r.get(3)?,
+                warn_pct: r.get::<_, i64>(4)?.clamp(1, 100) as u32,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_profile_limit(&self, l: &ProfileLimit) -> Result<()> {
+        if l.token_limit == 0 && l.cost_limit_usd <= 0.0 {
+            self.c().execute(
+                "DELETE FROM profile_limits WHERE agent_id = ?1 AND profile_id = ?2",
+                params![l.agent_id, l.profile_id],
+            )?;
+            return Ok(());
+        }
+        self.c().execute(
+            "INSERT INTO profile_limits (agent_id, profile_id, token_limit, cost_limit_usd, warn_pct)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(agent_id, profile_id) DO UPDATE SET
+               token_limit = excluded.token_limit,
+               cost_limit_usd = excluded.cost_limit_usd,
+               warn_pct = excluded.warn_pct",
+            params![l.agent_id, l.profile_id, l.token_limit as i64, l.cost_limit_usd, l.warn_pct as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_usage_log(&self) -> Result<()> {
+        self.c().execute("DELETE FROM usage_log", [])?;
+        Ok(())
+    }
+
+    pub fn usage_summary(&self, period_days: u32) -> Result<UsageSummary> {
+        let since = if period_days == 0 {
+            0
+        } else {
+            crate::now_ms().saturating_sub((period_days as i64) * 86_400_000)
+        };
+        let limits = self.profile_limits()?;
+        let profiles = self.profiles()?;
+
+        let (by_agent, by_project, raw_accounts) = {
+            let c = self.c();
+            let mut st_a = c.prepare(
+                "SELECT agent_id, SUM(input_tokens), SUM(output_tokens), SUM(cost_usd)
+                 FROM usage_log WHERE at >= ?1 GROUP BY agent_id ORDER BY SUM(cost_usd) DESC, SUM(input_tokens + output_tokens) DESC",
+            )?;
+            let by_agent: Vec<UsageBucket> = st_a
+                .query_map([since], |r| {
+                    Ok(UsageBucket {
+                        id: r.get(0)?,
+                        input_tokens: r.get::<_, i64>(1)?.max(0) as u64,
+                        output_tokens: r.get::<_, i64>(2)?.max(0) as u64,
+                        cost_usd: r.get(3)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+
+            let mut st_p = c.prepare(
+                "SELECT workspace_id, SUM(input_tokens), SUM(output_tokens), SUM(cost_usd)
+                 FROM usage_log WHERE at >= ?1 GROUP BY workspace_id ORDER BY SUM(cost_usd) DESC, SUM(input_tokens + output_tokens) DESC",
+            )?;
+            let by_project: Vec<UsageBucket> = st_p
+                .query_map([since], |r| {
+                    Ok(UsageBucket {
+                        id: r.get(0)?,
+                        input_tokens: r.get::<_, i64>(1)?.max(0) as u64,
+                        output_tokens: r.get::<_, i64>(2)?.max(0) as u64,
+                        cost_usd: r.get(3)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+
+            let mut st_acc = c.prepare(
+                "SELECT agent_id, profile_id, SUM(input_tokens), SUM(output_tokens), SUM(cost_usd)
+                 FROM usage_log WHERE at >= ?1 GROUP BY agent_id, profile_id ORDER BY SUM(cost_usd) DESC, SUM(input_tokens + output_tokens) DESC",
+            )?;
+            let raw_accounts: Vec<(String, String, u64, u64, f64)> = st_acc
+                .query_map([since], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get::<_, i64>(2)?.max(0) as u64,
+                        r.get::<_, i64>(3)?.max(0) as u64,
+                        r.get(4)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            (by_agent, by_project, raw_accounts)
+        };
+
+        let total_input = by_agent.iter().map(|b| b.input_tokens).sum();
+        let total_output = by_agent.iter().map(|b| b.output_tokens).sum();
+        let total_cost_usd = by_agent.iter().map(|b| b.cost_usd).sum();
+
+        let by_account: Vec<AccountUsage> = raw_accounts
+            .into_iter()
+            .map(|(agent_id, profile_id, input_tokens, output_tokens, cost_usd)| {
+                let limit = limits.iter().find(|l| l.agent_id == agent_id && l.profile_id == profile_id).cloned();
+                AccountUsage { agent_id, profile_id, input_tokens, output_tokens, cost_usd, limit }
+            })
+            .collect();
+
+        let mut alerts = vec![];
+        for acc in &by_account {
+            let Some(lim) = &acc.limit else { continue };
+            let total_tok = acc.input_tokens + acc.output_tokens;
+            let tok_pct = if lim.token_limit > 0 { ((total_tok as f64 / lim.token_limit as f64) * 100.0).round() as u32 } else { 0 };
+            let cost_pct = if lim.cost_limit_usd > 0.0 { ((acc.cost_usd / lim.cost_limit_usd) * 100.0).round() as u32 } else { 0 };
+            let (pct, kind) = if cost_pct >= tok_pct { (cost_pct, "cost") } else { (tok_pct, "tokens") };
+            if pct >= lim.warn_pct {
+                // Sugere outro perfil do mesmo agente com menor uso.
+                let mut candidates: Vec<String> = vec![crate::profiles::SYSTEM.to_string()];
+                candidates.extend(profiles.iter().filter(|p| p.agent_id == acc.agent_id).map(|p| p.id.clone()));
+                candidates.retain(|id| id != &acc.profile_id);
+                let suggested_profile_id = candidates
+                    .into_iter()
+                    .min_by_key(|pid| {
+                        by_account
+                            .iter()
+                            .find(|x| x.agent_id == acc.agent_id && x.profile_id == *pid)
+                            .map_or(0, |x| x.input_tokens + x.output_tokens)
+                    });
+                alerts.push(LimitAlert {
+                    agent_id: acc.agent_id.clone(),
+                    profile_id: acc.profile_id.clone(),
+                    pct,
+                    kind: kind.into(),
+                    suggested_profile_id,
+                });
+            }
+        }
+
+        Ok(UsageSummary {
+            total_input,
+            total_output,
+            total_cost_usd,
+            by_agent,
+            by_account,
+            by_project,
+            limits,
+            alerts,
+        })
     }
 }

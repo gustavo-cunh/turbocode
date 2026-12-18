@@ -4,22 +4,28 @@
   import AgentsPanel from './AgentsPanel.svelte'
   import FilesPanel from './FilesPanel.svelte'
   import SearchPanel from './SearchPanel.svelte'
-  import GitPanel from './GitPanel.svelte'
+  import VersionsPanel from './github/VersionsPanel.svelte'
+  import ProjectBar from './github/ProjectBar.svelte'
   import HistoryPanel from './HistoryPanel.svelte'
+  import PromptsPanel from './PromptsPanel.svelte'
+  import CostsPanel from './CostsPanel.svelte'
+  import AiDock from './AiDock.svelte'
   import Panes from './Panes.svelte'
   import BottomPanel from './BottomPanel.svelte'
 
   let { p }: { p: Project } = $props()
 
   const views: { id: View; icon: IconName; label: string }[] = [
-    { id: 'agents', icon: 'agents', label: 'Agentes (Ctrl+Shift+A)' },
     { id: 'files', icon: 'files', label: 'Arquivos (Ctrl+Shift+E)' },
     { id: 'search', icon: 'search', label: 'Buscar (Ctrl+Shift+F)' },
-    { id: 'git', icon: 'git', label: 'Source control (Ctrl+Shift+G)' },
-    { id: 'history', icon: 'history', label: 'Histórico (Ctrl+Shift+H)' },
+    { id: 'git', icon: 'git', label: 'Versões e GitHub (Ctrl+Shift+G)' },
+    { id: 'history', icon: 'history', label: 'Histórico de conversas (Ctrl+Shift+H)' },
+    { id: 'prompts', icon: 'book', label: 'Prompts e Instruções (Ctrl+Shift+P)' },
+    { id: 'costs', icon: 'gauge', label: 'Custos e Limites (Ctrl+Shift+C)' },
   ]
 
-  let width = $state(Number(localStorage.getItem('side') ?? 290))
+  let width = $state(Number(localStorage.getItem('side') ?? 260))
+  let aiWidth = $state(Number(localStorage.getItem('aiDockWidth') ?? 430))
   let height = $state(Number(localStorage.getItem('bottom') ?? 240))
 
   function drag(e: PointerEvent, move: (e: PointerEvent) => void) {
@@ -29,6 +35,7 @@
     el.onpointerup = () => {
       el.onpointermove = null
       localStorage.setItem('side', String(width))
+      localStorage.setItem('aiDockWidth', String(aiWidth))
       localStorage.setItem('bottom', String(height))
     }
   }
@@ -41,6 +48,7 @@
   })
 </script>
 
+<ProjectBar {p} />
 <div class="ws">
   <nav aria-label="Painéis">
     {#each views as v}
@@ -48,6 +56,14 @@
         onclick={() => (p.view = v.id)}><Icon name={v.icon} size={20} /></button>
     {/each}
     <span class="grow"></span>
+    <button class:on={p.panes.some((x) => x.kind === 'preview')} aria-label="Preview integrado (Ctrl+Shift+B)" title="Preview integrado (Ctrl+Shift+B)"
+      onclick={() => p.openPreview()}>
+      <Icon name="globe" size={19} />
+    </button>
+    <button class:on={p.bottom.open && p.bottom.tab === 'processes'} aria-label="Portas e Processos" title="Portas e Processos"
+      onclick={() => (p.bottom = { ...p.bottom, open: !(p.bottom.open && p.bottom.tab === 'processes'), tab: 'processes' })}>
+      <Icon name="server" size={19} />
+    </button>
     <button class:on={p.bottom.open && p.bottom.tab === 'bus'} aria-label="Conversas entre agentes" title="Conversas entre agentes"
       onclick={() => (p.bottom = { ...p.bottom, open: !(p.bottom.open && p.bottom.tab === 'bus'), tab: 'bus' })}>
       <Icon name="chat" size={20} />
@@ -59,7 +75,9 @@
     {#if p.view === 'agents'}<AgentsPanel {p} />
     {:else if p.view === 'files'}<FilesPanel {p} />
     {:else if p.view === 'search'}<SearchPanel {p} />
-    {:else if p.view === 'git'}<GitPanel {p} />
+    {:else if p.view === 'git'}<VersionsPanel {p} />
+    {:else if p.view === 'prompts'}<PromptsPanel {p} />
+    {:else if p.view === 'costs'}<CostsPanel {p} />
     {:else}<HistoryPanel {p} />{/if}
   </aside>
   <div class="vsplit" role="separator" aria-orientation="vertical"
@@ -72,18 +90,43 @@
       <div class="bottom" style:height="{height}px"><BottomPanel {p} /></div>
     {/if}
   </section>
+  {#if p.aiDock.open}
+    <div class="vsplit" role="separator" aria-orientation="vertical"
+      onpointerdown={(e) => drag(e, (m) => (aiWidth = Math.max(280, Math.min(innerWidth * 0.6, innerWidth - m.clientX))))}></div>
+    <aside class="ai-dock" style:width="{aiWidth}px">
+      <AiDock {p} />
+    </aside>
+  {/if}
 </div>
 
 <style>
   .ws { flex: 1; display: flex; min-height: 0; }
-  nav { width: 46px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
-  nav button { height: 44px; display: grid; place-items: center; color: #7a838d; }
-  nav button:hover { color: var(--text); }
-  nav button.on { color: var(--text); box-shadow: inset 2px 0 var(--accent); }
-  aside { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  nav {
+    width: 48px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface-1);
+    border-right: 1px solid var(--border);
+  }
+  nav button {
+    height: 44px;
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    transition: color 140ms ease, background-color 140ms ease;
+  }
+  nav button:hover { color: var(--text); background: var(--surface-2); }
+  nav button.on {
+    color: var(--text);
+    background: var(--blood-900);
+    box-shadow: inset 2px 0 0 var(--blood-500);
+  }
+  aside { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
+  aside.ai-dock { background: var(--bg); }
   section { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .vsplit { width: 4px; margin: 0 -2px 0 -1px; z-index: 5; cursor: col-resize; flex: none; border-left: 1px solid var(--line); }
-  .hsplit { height: 4px; cursor: row-resize; flex: none; border-top: 1px solid var(--line); }
-  .vsplit:hover, .hsplit:hover { background: var(--accent); }
-  .bottom { flex: none; min-height: 0; display: flex; flex-direction: column; }
+  .vsplit { width: 4px; margin: 0 -2px 0 -1px; z-index: 5; cursor: col-resize; flex: none; border-left: 1px solid var(--border); transition: background-color 140ms ease; }
+  .hsplit { height: 4px; cursor: row-resize; flex: none; border-top: 1px solid var(--border); transition: background-color 140ms ease; }
+  .vsplit:hover, .hsplit:hover { background: var(--blood-500); }
+  .bottom { flex: none; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 </style>

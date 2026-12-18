@@ -180,7 +180,12 @@ impl Acp {
             "config_option_update" => self.options(cx, u),
             "current_mode_update" => cx.choose("modes", s(u, "currentModeId")),
             "usage_update" => {
-                cx.meta().usage = ChatUsage { used: u["used"].as_u64().unwrap_or(0), size: u["size"].as_u64().unwrap_or(0) };
+                let used = u["used"].as_u64().unwrap_or(0);
+                let prev = cx.state.meta.usage.used;
+                cx.meta().usage = ChatUsage { used, size: u["size"].as_u64().unwrap_or(0) };
+                if used > prev {
+                    cx.record_usage(used - prev, 0, 0.0);
+                }
             }
             _ => {}
         }

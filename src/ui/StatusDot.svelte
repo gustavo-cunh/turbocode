@@ -9,11 +9,11 @@
 <span class="dot {status}" title={labels[status]} role="img" aria-label={labels[status]}></span>
 
 <style>
-  :global(.dot) { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
-  :global(.dot.idle) { background: #77818c; }
-  :global(.dot.working) { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-  :global(.dot.awaiting) { background: var(--wait); box-shadow: 0 0 0 3px #e3b05b33; }
-  :global(.dot.error) { background: var(--bad); }
-  :global(.dot.exited) { border: 1.5px solid #5d6670; }
+  :global(.dot) { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
+  :global(.dot.idle) { background: var(--text-3); }
+  :global(.dot.working) { background: var(--blood-500); box-shadow: var(--glow-red); animation: pulse 1.6s ease-in-out infinite; }
+  :global(.dot.awaiting) { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); }
+  :global(.dot.error) { background: var(--down); }
+  :global(.dot.exited) { border: 1.5px solid var(--text-3); }
   @keyframes -global-pulse { 50% { opacity: 0.35; } }
 </style>

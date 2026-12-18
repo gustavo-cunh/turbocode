@@ -16,6 +16,41 @@
   const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
   const ok = async (job: Promise<unknown>) => (await attempt(job.then(() => true))) === true
 
+  const DIMMED = new Set(['node_modules', 'dist', 'build', 'target', '.git', '.cargo', '.next', '.svelte-kit', '__pycache__', '.venv'])
+  const PRIORITY: Record<string, number> = { conflict: 4, removed: 3, modified: 2, renamed: 2, new: 1 }
+
+  const gitStatus = $derived.by(() => {
+    const files = new Map<string, string>()
+    const dirs = new Map<string, string>()
+    for (const c of p.git?.changes ?? []) {
+      const path = c.path.replaceAll('\\', '/')
+      files.set(path, c.kind)
+      const parts = path.split('/')
+      for (let i = 1; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join('/')
+        const prev = dirs.get(dir)
+        if (!prev || (PRIORITY[c.kind] ?? 0) > (PRIORITY[prev] ?? 0)) dirs.set(dir, c.kind)
+      }
+    }
+    return { files, dirs }
+  })
+
+  const badgeOf = (kind: string | undefined) => {
+    if (kind === 'modified' || kind === 'renamed') return 'M'
+    if (kind === 'new') return 'U'
+    if (kind === 'removed') return 'D'
+    if (kind === 'conflict') return '!'
+    return ''
+  }
+  const titleOf = (kind: string | undefined) => {
+    if (kind === 'modified') return 'Modificado'
+    if (kind === 'renamed') return 'Renomeado'
+    if (kind === 'new') return 'Novo (não rastreado)'
+    if (kind === 'removed') return 'Excluído'
+    if (kind === 'conflict') return 'Conflito'
+    return ''
+  }
+
   async function toggle(f: FileEntry) {
     if (!f.isDir) return p.openFile(f.path)
     if (p.expanded.includes(f.path)) {
@@ -81,10 +116,23 @@
 {#snippet level(dir: string, depth: number)}
   {#each p.tree[dir] ?? [] as f (f.path)}
     {@const open = f.isDir && p.expanded.includes(f.path)}
+    {@const st = f.isDir ? gitStatus.dirs.get(f.path) : gitStatus.files.get(f.path)}
+    {@const dim = !st && DIMMED.has(f.name)}
     <button class="item" class:sel={p.active === f.path} style:padding-left="{10 + depth * 14}px"
-      aria-expanded={f.isDir ? open : undefined} onclick={() => toggle(f)} oncontextmenu={(e) => menu(e, f)}>
+      aria-expanded={f.isDir ? open : undefined} title={st ? `${f.path} — ${titleOf(st)}` : f.path}
+      onclick={() => toggle(f)} oncontextmenu={(e) => menu(e, f)}>
       <span class="chev" class:open>{#if f.isDir}<Icon name="chevron" size={12} />{/if}</span>
-      <span class="ell" class:dir={f.isDir}>{f.name}</span>
+      <span class="ell grow fname" class:dir={f.isDir} class:dim
+        class:st-mod={st === 'modified' || st === 'renamed'}
+        class:st-new={st === 'new'}
+        class:st-bad={st === 'removed' || st === 'conflict'}>{f.name}</span>
+      {#if st}
+        {#if f.isDir}
+          <span class="gdot" class:st-mod={st === 'modified' || st === 'renamed'} class:st-new={st === 'new'} class:st-bad={st === 'removed' || st === 'conflict'} aria-label={titleOf(st)}></span>
+        {:else}
+          <span class="gbadge tnum" class:st-mod={st === 'modified' || st === 'renamed'} class:st-new={st === 'new'} class:st-bad={st === 'removed' || st === 'conflict'}>{badgeOf(st)}</span>
+        {/if}
+      {/if}
     </button>
     {#if open}{@render level(f.path, depth + 1)}{/if}
   {/each}
@@ -101,7 +149,14 @@
 </div>
 
 <style>
-  .chev { width: 14px; flex: none; display: grid; place-items: center; color: var(--muted); }
+  .chev { width: 14px; flex: none; display: grid; place-items: center; color: var(--text-3); transition: transform 120ms ease; }
   .chev.open { transform: rotate(90deg); }
-  .dir { color: #c3cad1; }
+  .fname { font-size: 13px; }
+  .dir { color: var(--text); font-weight: 500; }
+  .dim { color: var(--text-3); opacity: 0.72; }
+  .st-mod { color: var(--warn); }
+  .st-new { color: var(--ok); }
+  .st-bad { color: var(--down); }
+  .gbadge { flex: none; width: 14px; text-align: center; font-size: 11px; font-weight: 700; }
+  .gdot { flex: none; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; background: currentColor; }
 </style>

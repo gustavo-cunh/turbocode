@@ -4,6 +4,7 @@
   import Icon from '../ui/Icon.svelte'
   import TerminalView from './TerminalView.svelte'
   import BusPanel from './BusPanel.svelte'
+  import ProcessesPanel from './ProcessesPanel.svelte'
 
   let { p }: { p: Project } = $props()
   const current = $derived(p.terminals.find((t) => t.id === p.bottom.terminal))
@@ -16,6 +17,7 @@
 
 <div class="bar">
   <button class="tab" class:on={p.bottom.tab === 'bus'} onclick={() => (p.bottom.tab = 'bus')}>Conversas entre agentes</button>
+  <button class="tab" class:on={p.bottom.tab === 'processes'} onclick={() => (p.bottom.tab = 'processes')}>Portas e Processos</button>
   {#each p.terminals as t (t.id)}
     <span class="tab" class:on={p.bottom.tab === 'terminal' && current?.id === t.id}>
       <button onclick={() => (p.bottom = { open: true, tab: 'terminal', terminal: t.id })}>{t.title} <span class="muted">{t.shell}</span></button>
@@ -29,6 +31,8 @@
 </div>
 {#if p.bottom.tab === 'bus'}
   <BusPanel {p} />
+{:else if p.bottom.tab === 'processes'}
+  <ProcessesPanel {p} />
 {:else if current}
   {#key `${current.id}:${p.runs[current.id] ?? 0}`}
     <TerminalView {p} s={current} focused />
@@ -38,8 +42,13 @@
 {/if}
 
 <style>
-  .bar { display: flex; align-items: center; gap: 2px; height: 34px; flex: none; padding: 0 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  .tab { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px; color: var(--muted); white-space: nowrap; }
-  .tab.on { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+  .bar { display: flex; align-items: center; gap: 2px; height: 36px; flex: none; padding: 0 6px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+  .tab {
+    display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 10px;
+    font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--text-3); white-space: nowrap; transition: color 120ms ease, background-color 120ms ease;
+  }
+  .tab:hover { color: var(--text-2); background: var(--surface-2); }
+  .tab.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--blood-500); }
   .tab button:first-child { height: 100%; }
 </style>

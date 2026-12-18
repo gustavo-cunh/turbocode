@@ -8,7 +8,7 @@
 
   const a = $derived(ui.agentDialog ? app.agent(ui.agentDialog) : undefined)
   const det = $derived(a && app.detected[a.id])
-  const colors = ['#e0956b', '#6ea3e0', '#7fbf7a', '#d982a8', '#d8c25a', '#9d8be0']
+  const colors = ['#e11d2e', '#e3a008', '#3fb950', '#d97757', '#c08497', '#a1a1aa']
   let shell = $state('')
   let registered = $state(false)
   let view = $state('chat')
@@ -172,21 +172,21 @@
 
 <style>
   dialog {
-    width: min(560px, 94vw); max-height: 86vh; overflow: auto; padding: 18px 20px; color: var(--text); background: var(--raised);
-    border: 1px solid #3b424a; border-radius: 10px; box-shadow: 0 20px 60px #000a;
+    width: min(560px, 94vw); max-height: 86vh; overflow: auto; padding: 20px 22px; color: var(--text); background: var(--surface-1);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-card); box-shadow: var(--shadow-modal);
   }
-  dialog::backdrop { background: #0a0b0c99; }
+  dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(4px); }
   .top { display: flex; align-items: center; margin-bottom: 4px; }
-  h2 { font-size: 17px; }
-  h3 { margin: 18px 0 8px; font-size: 13px; }
-  p { margin: 6px 0; }
-  .path { font-size: 12px; overflow-wrap: anywhere; user-select: text; }
-  code { font-family: var(--mono); font-size: 12px; user-select: text; }
-  .cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; margin: 6px 0; background: var(--bg); border-radius: 6px; }
+  h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
+  h3 { margin: 18px 0 8px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-3); }
+  p { margin: 6px 0; color: var(--text-2); }
+  .path { font-family: var(--font-mono); font-size: 11.5px; overflow-wrap: anywhere; user-select: text; }
+  code { font-family: var(--font-mono); font-size: 12px; user-select: text; }
+  .cmd { display: flex; align-items: center; gap: 8px; padding: 7px 7px 7px 11px; margin: 6px 0; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-control); }
   .acc { display: flex; align-items: center; gap: 8px; min-height: 36px; }
   .acc + .btn { margin: 4px 0 6px; }
-  .sw { width: 12px; height: 12px; margin: 0 3px; border-radius: 50%; }
+  .sw { width: 10px; height: 10px; margin: 0 3px; border-radius: 50%; }
   input[type='color'] { width: 18px; height: 18px; padding: 0; border: 0; background: none; }
-  .link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .link { color: var(--blood-400); text-decoration: underline; text-underline-offset: 2px; font-size: 12.5px; }
   .foot { display: block; margin-top: 20px; }
 </style>

@@ -46,10 +46,22 @@
     const isNew = c.code === '?'
     const text = isNew
       ? 'O arquivo é novo e vai para a Lixeira.'
-      : 'As alterações não preparadas serão perdidas e não dá para desfazer.'
+      : 'Uma cópia fica guardada por 30 dias em "Recuperar descartes".'
     if (await confirm(`Descartar ${c.path}?`, text, 'Descartar', true)) {
-      await run('discard', p.fs.git.discard(c.path, isNew))
+      await run('discard', p.fs.versions.discard([{ path: c.path, oldPath: c.oldPath }]))
     }
+  }
+
+  async function pull(e: MouseEvent) {
+    openMenu(e, [
+      { label: 'Pull com merge', run: () => sync('pull', () => p.fs.gh.update(false), 'Pull concluído.') },
+      { label: 'Pull com rebase', run: () => sync('pull', () => p.fs.gh.update(true), 'Pull concluído.') },
+      { label: 'Só fetch', run: () => sync('pull', () => p.fs.gh.fetch(), 'Fetch concluído.') },
+    ])
+  }
+  async function sync(name: string, job: () => Promise<void>, done: string) {
+    await p.act(name, job, done)
+    await refresh()
   }
 
   async function newBranch() {
@@ -88,7 +100,7 @@
 {#snippet group(title: string, list: GitChange[], staged: boolean)}
   {#if list.length}
     <div class="gh">
-      <span class="grow">{title} <span class="muted">{list.length}</span></span>
+      <span class="grow kicker">{title} <span class="tnum">{list.length}</span></span>
       {#if staged}
         <button class="ib" aria-label="Retirar tudo" title="Retirar tudo (unstage)" onclick={() => run('stage', p.fs.git.unstage(paths(list)))}><Icon name="minus" size={15} /></button>
       {:else}
@@ -116,8 +128,8 @@
 <div class="panel-head">
   <span class="grow">Source control</span>
   {#if st?.isRepo}
-    <button class="ib" aria-label="Pull" title="Pull" disabled={!!busy || !st.upstream} onclick={() => run('pull', p.fs.git.pull(), 'Pull concluído.')}><Icon name="arrowdown" size={15} /></button>
-    <button class="ib" aria-label="Push" title="Push" disabled={!!busy} onclick={() => run('push', p.fs.git.push(), 'Push concluído.')}><Icon name="up" size={15} /></button>
+    <button class="ib" aria-label="Pull" title="Pull" disabled={!!busy || !st.upstream} onclick={pull}><Icon name="arrowdown" size={15} /></button>
+    <button class="ib" aria-label="Push" title="Push" disabled={!!busy} onclick={() => sync('push', () => p.fs.gh.send(), 'Push concluído.')}><Icon name="up" size={15} /></button>
     <button class="ib" aria-label="Atualizar" title="Atualizar" onclick={refresh}><Icon name="refresh" size={14} /></button>
   {/if}
 </div>
@@ -132,7 +144,7 @@
   <div class="box">
     <button class="btn branch" onclick={branches}>
       <Icon name="git" size={14} /><span class="ell grow">{st.branch}</span>
-      {#if st.ahead || st.behind}<span class="muted" title="Commits à frente e atrás do remoto">{st.ahead}↑ {st.behind}↓</span>{/if}
+      {#if st.ahead || st.behind}<span class="muted tnum" title="Commits à frente e atrás do remoto">{st.ahead}↑ {st.behind}↓</span>{/if}
       <Icon name="down" size={12} />
     </button>
     <textarea class="field" rows="3" bind:value={p.commitMessage} placeholder="Mensagem do commit (Ctrl+Enter)" aria-label="Mensagem do commit"
@@ -149,13 +161,13 @@
 {/if}
 
 <style>
-  .box { display: grid; gap: 8px; padding: 0 12px 10px; }
-  .branch { display: flex; align-items: center; gap: 6px; text-align: left; min-width: 0; }
+  .box { display: grid; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .branch { display: flex; align-items: center; gap: 6px; text-align: left; min-width: 0; font-family: var(--font-mono); font-size: 12px; }
   textarea { resize: vertical; min-height: 52px; }
-  .gh { display: flex; align-items: center; height: 28px; padding: 0 8px 0 12px; font-weight: 600; }
+  .gh { display: flex; align-items: center; height: 30px; padding: 0 8px 0 12px; }
   .open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; text-align: left; }
-  .dir { font-size: 12px; }
-  .code { width: 16px; text-align: center; font-weight: 600; font-size: 12px; color: var(--wait); }
-  .cA, .cN { color: var(--good); }
-  .cD, .cU { color: var(--bad); }
+  .dir { font-size: 11.5px; color: var(--text-3); }
+  .code { width: 16px; text-align: center; font-family: var(--font-mono); font-weight: 600; font-size: 11.5px; color: var(--warn); }
+  .cA, .cN { color: var(--ok); }
+  .cD, .cU { color: var(--down); }
 </style>
