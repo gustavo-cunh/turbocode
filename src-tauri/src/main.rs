@@ -1,7 +1,10 @@
 //! Camada fina: comandos do Tauri que só repassam para `core_lib`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser_window;
+
 use core_lib::agents::{AgentCatalog, Detection, ShellInfo};
+use core_lib::browser::{BrowserState, Device, LogLine, Rect};
 use core_lib::bus::BusEntry;
 use core_lib::chat::model::{Answer, ChatState};
 use core_lib::db::{MemoryEntry, ProfileLimit, PromptItem, SkillItem, UsageSummary};
@@ -18,7 +21,7 @@ use core_lib::remote::RemoteStatus;
 use core_lib::updates::{self, CliUpdate};
 use core_lib::workspace::history::{Conversation, HistoryMessage};
 use core_lib::workspace::{self, FileContent, FileEntry, SearchHit, Workspace};
-use core_lib::{agents, bus, Core, NewSession, SessionInfo, StartMode, Ui, UiEvent};
+use core_lib::{agents, bus, AgentCommand, Core, NewSession, SessionInfo, StartMode, Ui, UiEvent};
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -58,8 +61,9 @@ fn add_workspace(app: App, path: String) -> Res<Workspace> {
 }
 
 #[tauri::command]
-fn remove_workspace(app: App, id: String) -> Res<()> {
-    app.remove_workspace(&id).map_err(e)
+async fn remove_workspace(app: App<'_>, id: String) -> Res<()> {
+    let core = app.inner().clone();
+    bg(move || core.remove_workspace(&id)).await
 }
 
 #[tauri::command]
@@ -373,6 +377,23 @@ github! {
     project_create_pull(workspace_id: String, title: String, body: String, base: String) -> PullRequest = |core| core.create_pull(&workspace_id, &title, &body, &base);
 }
 
+// --- navegador embutido ---
+
+github! {
+    browser_open(id: String, url: String) -> () = |core| core.browser.open(&id, &core.data_dir, &url);
+    browser_state(id: String) -> Option<BrowserState> = |core| Ok(core.browser.state(&id));
+    browser_place(id: String, rect: Option<Rect>, scale: f64) -> () = |core| core.browser.place(&id, rect, scale);
+    browser_device(id: String, device: Device) -> () = |core| core.browser.set_device(&id, device);
+    browser_go(id: String, to: String) -> () = |core| core.browser.go(&id, &to);
+    browser_logs(id: String) -> Vec<LogLine> = |core| Ok(core.browser.logs(&id));
+    browser_clear_logs(id: String) -> () = |core| { core.browser.clear_logs(&id); Ok(()) };
+    browser_picture(id: String) -> String = |core| core.browser.picture(&id, false);
+    browser_devtools(id: String) -> () = |core| core.browser.devtools(&id);
+    browser_close(id: String) -> () = |core| { core.browser.close(&id); Ok(()) };
+    browser_forget(id: String) -> () = |core| core.browser.forget(&id, &core.data_dir);
+    agent_commands(workspace_id: String) -> Vec<AgentCommand> = |core| core.agent_commands(&workspace_id);
+}
+
 // --- custos, prompts, processos e atualizações ---
 
 #[tauri::command]
@@ -488,6 +509,8 @@ fn main() {
     if std::env::args().any(|a| a == "--mcp-stdio") {
         return bus::mcp::stdio_bridge();
     }
+    // Quem abre o app pode ter desligado o Ctrl+C, e isso passaria para os terminais daqui.
+    core_lib::pty::restore_ctrl_c();
     // EPM_DATA_DIR separa os dados (usado nos testes e para rodar uma segunda cópia).
     let data_override = std::env::var_os("EPM_DATA_DIR").map(std::path::PathBuf::from);
     let mut builder = tauri::Builder::default();
@@ -508,7 +531,9 @@ fn main() {
                 Some(d) => d,
                 None => app.path().app_data_dir()?,
             };
-            app.manage(Core::start(dir, Arc::new(TauriUi(app.handle().clone())))?);
+            let core = Core::start(dir, Arc::new(TauriUi(app.handle().clone())))?;
+            core.browser.set_engine(Box::new(browser_window::Native(app.handle().clone())));
+            app.manage(core);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -533,6 +558,8 @@ fn main() {
             list_prompts, save_prompt, delete_prompt,
             list_processes, kill_process,
             app_version, check_cli_updates,
+            browser_open, browser_state, browser_place, browser_device, browser_go, browser_logs, browser_clear_logs,
+            browser_picture, browser_devtools, browser_close, browser_forget, agent_commands,
             list_memory, save_memory, delete_memory,
             list_skills, save_skill, delete_skill,
             remote_status, remote_start, remote_stop,
@@ -541,6 +568,7 @@ fn main() {
         .expect("erro ao iniciar o TurboCode");
     app.run(|app, event| {
         if let tauri::RunEvent::Exit = event {
+            browser_window::close_all();
             if let Some(core) = app.try_state::<Arc<Core>>() {
                 core.shutdown();
             }

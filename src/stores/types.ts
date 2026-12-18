@@ -8,6 +8,15 @@ export type AgentCatalog = { agents: Array<AgentDef>,
  */
 errors: Array<string>, };
 
+/**
+ * Comando que um agente de chat rodou no terminal dele.
+ */
+export type AgentCommand = { id: string, agent: string, command: string, 
+/**
+ * running, done ou failed.
+ */
+status: string, output: string, };
+
 export type AgentDef = { id: string, name: string, 
 /**
  * Uma ou duas letras, ou um emoji, mostrados no ícone colorido.
@@ -45,6 +54,16 @@ export type ApprovalOption = { id: string, label: string,
 kind: string, };
 
 export type Backup = { id: string, at: number, files: Array<string>, };
+
+export type BrowserState = { url: string, title: string, loading: boolean, device: Device, 
+/**
+ * Erros registrados desde a última limpeza.
+ */
+errors: number, 
+/**
+ * Nome do agente que está usando agora.
+ */
+agent: string, };
 
 export type BusConfirm = { messageId: number, workspaceId: string, from: string, to: string, text: string, 
 /**
@@ -144,6 +163,11 @@ export type Conversation = { id: string, agentId: string, profileId: string, tit
 
 export type Detection = { agentId: string, path: string | null, version: string | null, };
 
+/**
+ * Aparelho simulado. Largura 0 = o tamanho do painel.
+ */
+export type Device = { width: number, height: number, dpr: number, mobile: boolean, };
+
 export type FileContent = { text: string, mtime: number, };
 
 export type FileDiff = { path: string, 
@@ -225,6 +249,12 @@ export type Lines = { current: string, local: Array<string>,
  * Existem no GitHub e ainda não aqui, sem o prefixo do remoto.
  */
 remote: Array<string>, };
+
+export type LogLine = { at: number, 
+/**
+ * log, warn, error ou network.
+ */
+kind: string, bad: boolean, text: string, };
 
 export type LoginCode = { 
 /**
@@ -359,6 +389,11 @@ target: string, base: string, pulls: Array<PullRequest>, };
 
 export type Question = { id: string, text: string, multi: boolean, choices: Array<Choice>, };
 
+/**
+ * Pixels físicos dentro da janela do app.
+ */
+export type Rect = { x: number, y: number, width: number, height: number, };
+
 export type RemoteStatus = { running: boolean, port: number, token: string, url: string, lanUrl: string | null, };
 
 export type Repo = { slug: string, name: string, owner: string, description: string, private: boolean, fork: boolean, 
@@ -436,7 +471,7 @@ status: string, output: string, diffs: Array<FileDiff>, };
 /**
  * O que o backend avisa por conta própria.
  */
-export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, } | { "type": "sessionCreated", session: SessionInfo, openInGrid: boolean, } | { "type": "uiAction", workspaceId: string, action: string, payload: string, };
+export type UiEvent = { "type": "status", id: string, status: Status, exitCode: number | null, } | { "type": "busLog", entry: BusEntry, } | { "type": "busConfirm", request: BusConfirm, } | { "type": "clone", id: string, percent: number, } | { "type": "chat", id: string, rev: number, patch: ChatPatch, } | { "type": "sessionCreated", session: SessionInfo, openInGrid: boolean, } | { "type": "uiAction", workspaceId: string, action: string, payload: string, } | { "type": "browser", workspaceId: string, state: BrowserState, };
 
 export type UsageBucket = { id: string, inputTokens: number, outputTokens: number, costUsd: number, };
 

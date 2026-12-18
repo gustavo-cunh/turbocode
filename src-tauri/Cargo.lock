@@ -4398,7 +4398,7 @@ dependencies = [
 
 [[package]]
 name = "turbocode"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4421,8 +4421,11 @@ dependencies = [
  "ureq",
  "uuid",
  "vt100",
+ "webview2-com",
  "which",
+ "windows-core",
  "windows-sys 0.61.2",
+ "wry",
 ]
 
 [[package]]

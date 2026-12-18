@@ -6,7 +6,8 @@ Editor para Windows feito em torno de agentes de código. Cada projeto é uma ab
 - **Várias contas por agente**, cada uma numa pasta própria, com troca em um clique.
 - **Agentes que conversam entre si**, com log visível, limites contra loops e confirmação para pedidos destrutivos.
 - **GitHub sem terminal**: baixar, salvar versões, enviar, resolver conflitos e pedir revisão, com várias contas.
-- **O resto de um editor**: arquivos, abas, busca, histórico de conversas, terminal, navegador embutido e custos estimados.
+- **Navegador para testar o app**: celular, tablet e computador, com console e rede. Os agentes entram, clicam e preenchem à sua vista.
+- **O resto de um editor**: arquivos, abas, busca, histórico de conversas, terminal e custos estimados.
 
 Senhas e tokens:
 
@@ -168,7 +169,7 @@ Um agente ACP recebe o servidor de mensagens sozinho. Para os demais, veja a se�
 
 ## Conversa entre agentes
 
-Cada sessão recebe um servidor MCP local, e os agentes passam a trabalhar juntos. Peça em português: "pergunte ao Codex CLI se ele concorda com este plano". São 33 ferramentas:
+Cada sessão recebe um servidor MCP local, e os agentes passam a trabalhar juntos. Peça em português: "pergunte ao Codex CLI se ele concorda com este plano". São 49 ferramentas:
 
 | Para quê | Ferramentas |
 | --- | --- |
@@ -177,7 +178,10 @@ Cada sessão recebe um servidor MCP local, e os agentes passam a trabalhar junto
 | Memória compartilhada | `memory_set`, `memory_get`, `memory_search`, `memory_list`, `memory_delete` |
 | Projeto | `workspace_info`, `list_files`, `read_file`, `write_file`, `search_code`, `git_status`, `git_diff`, `git_branches` |
 | Servidores locais | `list_processes`, `kill_process` |
-| Interface | `open_file_in_editor`, `open_preview`, `open_browser`, `notify_user` |
+| Terminais à vista | `terminal_run`, `terminal_read`, `terminal_write`, `terminal_stop` |
+| Navegador: ver | `browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_logs`, `browser_wait` |
+| Navegador: usar | `browser_click`, `browser_type`, `browser_key`, `browser_scroll`, `browser_go`, `browser_upload`, `browser_dialog`, `browser_device`, `browser_eval` |
+| Interface | `open_file_in_editor`, `notify_user` |
 | Skills e prompts | `list_skills`, `get_skill`, `list_prompts` |
 
 Limites e confirmações:
@@ -190,6 +194,21 @@ Limites e confirmações:
 - `write_file` recusa a gravação se o arquivo não foi lido antes ou mudou desde a leitura.
 - Mensagens que parecem destrutivas esperam a sua confirmação. O filtro reconhece palavras e comandos comuns. Ele ajuda, mas não substitui as permissões de cada CLI.
 - O Antigravity não aceita esse servidor por sessão. Registre-o uma vez, na janela do agente.
+
+## Navegador e terminais
+
+Abra o navegador com `Ctrl+Shift+B` ou peça a um agente: "abra o app em localhost:5173 no tamanho de celular, entre com o usuário de teste e veja se há erros".
+
+- **Tamanhos**: celular, celular pequeno, tablet, notebook, desktop ou a medida que você digitar. A página é reduzida para caber no painel, mas continua vendo o tamanho real. Nos tamanhos de celular e tablet ela também recebe toque.
+- **Registros**: console, erros de JavaScript e pedidos de rede. O agente lê os mesmos.
+- **Logins**: ficam guardados por projeto, separados do seu navegador do dia a dia. A lixeira na barra os apaga, e fechar a aba do projeto também.
+- **Permissão**: servidores deste computador (`localhost`) são livres para os agentes. Qualquer outro site pede a sua permissão, que vale até a sessão do agente ser fechada.
+- **Senhas**: um agente só entra num site se você der a ele o usuário e a senha, ou se você mesmo entrar antes. Use contas de teste.
+
+Os comandos que os agentes rodam aparecem no painel de baixo:
+
+- Servidores, builds e testes abrem num terminal próprio, onde você vê a saída ao vivo e pode digitar. Na primeira vez o app pede permissão para aquele agente. Comandos que parecem destrutivos pedem sempre.
+- **Comandos dos agentes** reúne o que os agentes em chat rodam com a ferramenta deles. Os agentes em terminal já mostram isso na própria tela.
 
 ## Acesso remoto
 
@@ -217,6 +236,9 @@ Mostra os agentes e permite mandar mensagens e pará-los pelo navegador do celul
 
 - O editor colore e compara código, mas não tem IntelliSense nem depurador.
 - O chat não aceita imagens. Comandos que abrem telas próprias da CLI só existem no terminal.
+- O navegador embutido usa o WebView2 do Windows (Chromium). Ele simula tamanho, toque e identificação de um celular, mas não é um iPhone nem um Android.
+- Janelas extras abertas por um site, como as de login com outro serviço, funcionam para você, mas os agentes não as controlam.
+- Com o cursor dentro de uma página, os atalhos do app não funcionam. Clique fora dela antes.
 - Os custos são estimativas. O valor que vale é o da sua conta em cada serviço.
 - Trocar a conta do GitHub de um projeto não muda o `gh` das sessões já abertas. Reinicie-as.
 - Fechar uma sessão encerra tudo o que o agente iniciou, inclusive servidores e navegadores.
@@ -235,6 +257,8 @@ src-tauri/src/
   bus/ db/             mensagens entre agentes e ferramentas MCP, SQLite
   git/ github/         versões e credenciais do git; contas, login e API do GitHub
   projects.rs          liga cada projeto à sua conta do GitHub
+  browser/             navegador embutido: estado, registros e ferramentas dos agentes
+  browser_window.rs    a janela nativa dele (WebView2)
   processes.rs         portas e servidores locais
   remote.rs            acesso remoto (a página é remote.html)
   updates.rs           versões novas das CLIs

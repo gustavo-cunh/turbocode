@@ -1,9 +1,10 @@
 // Única porta de saída para o backend. Os nomes espelham os comandos em src-tauri/src/main.rs.
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type {
-  AgentCatalog, Answer, Backup, BusEntry, Change, ChangeRef, ChatState, CliUpdate, CloneRequest, Conflicts, Conversation, Detection,
-  FileContent, FileEntry, GhAccount, GhState, GitBranches, GitDiff, GitStatus, HistoryMessage, Kept, Lines, LoginCode, MemoryEntry, Message,
-  NewRepo, NewSession, ProcessInfo, Profile, ProfileLimit, ProjectState, PromptItem, PullRequest, PullsView, RemoteStatus, Repo, RepoPage,
+  AgentCatalog, AgentCommand, Answer, Backup, BrowserState, BusEntry, Change, ChangeRef, ChatState, CliUpdate, CloneRequest, Conflicts,
+  Conversation, Detection, Device,
+  FileContent, FileEntry, GhAccount, GhState, GitBranches, GitDiff, GitStatus, HistoryMessage, Kept, Lines, LogLine, LoginCode, MemoryEntry, Message,
+  NewRepo, NewSession, ProcessInfo, Profile, ProfileLimit, ProjectState, PromptItem, PullRequest, PullsView, Rect, RemoteStatus, Repo, RepoPage,
   SearchHit, SessionInfo, ShellInfo, SkillItem, StartMode, UsageSummary, Version, Workspace,
 } from './types'
 
@@ -62,6 +63,22 @@ export const api = {
     answer: (id: string, answer: Answer) => invoke<void>('chat_answer', { id, answer }),
     option: (id: string, option: string, value: string) => invoke<void>('chat_option', { id, option, value }),
   },
+
+  /** O navegador embutido de um projeto. A página é uma janela nativa; `place` diz onde ela fica. */
+  browser: {
+    state: (id: string) => invoke<BrowserState | null>('browser_state', { id }),
+    open: (id: string, url: string) => invoke<void>('browser_open', { id, url }),
+    place: (id: string, rect: Rect | null, scale: number) => invoke<void>('browser_place', { id, rect, scale }),
+    device: (id: string, device: Device) => invoke<void>('browser_device', { id, device }),
+    go: (id: string, to: 'back' | 'forward' | 'reload') => invoke<void>('browser_go', { id, to }),
+    logs: (id: string) => invoke<LogLine[]>('browser_logs', { id }),
+    clearLogs: (id: string) => invoke<void>('browser_clear_logs', { id }),
+    picture: (id: string) => invoke<string>('browser_picture', { id }),
+    devtools: (id: string) => invoke<void>('browser_devtools', { id }),
+    close: (id: string) => invoke<void>('browser_close', { id }),
+    forget: (id: string) => invoke<void>('browser_forget', { id }),
+  },
+  agentCommands: (workspaceId: string) => invoke<AgentCommand[]>('agent_commands', { workspaceId }),
 
   busLog: (workspaceId: string) => invoke<BusEntry[]>('bus_log', { workspaceId }),
   resolveConfirm: (messageId: number, allow: boolean) => invoke<void>('resolve_confirm', { messageId, allow }),

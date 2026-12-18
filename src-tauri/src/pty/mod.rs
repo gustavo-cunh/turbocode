@@ -86,6 +86,11 @@ struct Session {
     started: Instant,
 }
 
+/// Os processos filhos herdam se o Ctrl+C vale ou é ignorado: aqui, sempre vale.
+pub fn restore_ctrl_c() {
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
+}
+
 #[derive(Clone)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
@@ -269,6 +274,32 @@ impl PtyManager {
 
     pub fn process_count(&self, id: &str) -> u32 {
         self.get(id).map(|s| s.job.active_processes()).unwrap_or(0)
+    }
+
+    /// O que passou pelo terminal, sem cores: as últimas linhas, até `max`.
+    pub fn history_text(&self, id: &str, max: usize) -> Option<String> {
+        let s = self.get(id).ok()?;
+        let out = s.output.lock().unwrap();
+        let bytes: Vec<u8> = out.ring.iter().copied().collect();
+        let (rows, cols) = out.parser.screen().size();
+        drop(out);
+        let mut parser = vt100::Parser::new(rows, cols, 3000);
+        parser.process(&bytes);
+        let screen = parser.screen_mut();
+        screen.set_scrollback(usize::MAX);
+        let mut above = screen.scrollback();
+        let mut lines: Vec<String> = vec![];
+        loop {
+            screen.set_scrollback(above);
+            let take = if above == 0 { rows as usize } else { above.min(rows as usize) };
+            lines.extend(screen.rows(0, cols).take(take).map(|l| l.trim_end().to_string()));
+            if above == 0 {
+                break;
+            }
+            above -= take;
+        }
+        let end = lines.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1);
+        Some(lines[end.saturating_sub(max)..end].join("\n"))
     }
 
     pub fn screen_text(&self, id: &str) -> Option<String> {

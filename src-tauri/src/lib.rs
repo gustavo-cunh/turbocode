@@ -2,6 +2,7 @@
 //! novidades pelo trait `Ui`.
 
 pub mod agents;
+pub mod browser;
 pub mod bus;
 pub mod chat;
 pub mod db;
@@ -18,7 +19,7 @@ pub mod workspace;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -56,6 +57,20 @@ pub enum UiEvent {
     },
     SessionCreated { session: SessionInfo, open_in_grid: bool },
     UiAction { workspace_id: String, action: String, payload: String },
+    Browser { workspace_id: String, state: browser::BrowserState },
+}
+
+/// Comando que um agente de chat rodou no terminal dele.
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "types.ts")]
+pub struct AgentCommand {
+    pub id: String,
+    pub agent: String,
+    pub command: String,
+    /// running, done ou failed.
+    pub status: String,
+    pub output: String,
 }
 
 pub trait Ui: Send + Sync + 'static {
@@ -108,6 +123,13 @@ pub struct Core {
     tickets: projects::Tickets,
     /// Data de cada arquivo quando o agente o leu: sessão e caminho -> mtime.
     seen: Mutex<HashMap<(String, String), i64>>,
+    pub browser: browser::Browser,
+    /// O que o usuário já permitiu a cada agente enquanto a sessão dele existir: sessão e assunto.
+    grants: Mutex<HashSet<(String, String)>>,
+    /// Terminais abertos por agentes: só neles os agentes mexem.
+    agent_terminals: Mutex<HashSet<String>>,
+    /// Comando com que um terminal vai abrir.
+    commands: Mutex<HashMap<String, (String, String)>>,
     catalog: RwLock<AgentCatalog>,
     mcp_url: String,
     hub: Arc<Hub>,
@@ -429,12 +451,26 @@ impl bus::Host for Hub {
                 self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openFile".into(), payload });
                 Ok(format!("Arquivo {} aberto no editor.", s("path")))
             }
-            "open_preview" | "open_browser" => {
-                let url = s("url");
-                ensure!(!url.is_empty(), "url é obrigatória");
-                self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: url.into() });
-                Ok(format!("Browser/Preview aberto ao vivo em {url}."))
+            n if n.starts_with("browser_") => {
+                let root = core.root(workspace_id)?;
+                let ask = browser::Ask {
+                    id: workspace_id,
+                    data_dir: &core.data_dir,
+                    agent: sender,
+                    allow: &|site| core.allow_site(ctx, site),
+                    file: &|path| {
+                        let p = workspace::resolve(&root, path)?;
+                        ensure!(p.is_file(), "{path} não é um arquivo do projeto");
+                        Ok(p)
+                    },
+                };
+                if n == "browser_open" {
+                    // Antes de abrir: assim o usuário vê desde o começo.
+                    self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: String::new() });
+                }
+                core.browser.tool(&ask, n, args)
             }
+            n if n.starts_with("terminal_") => core.terminal_tool(ctx, n, args),
             "handoff_submit" => {
                 let summary = s("summary").trim();
                 ensure!(!summary.is_empty(), "summary é obrigatório");
@@ -453,6 +489,10 @@ impl bus::Host for Hub {
                 };
                 core.db.save_memory(&entry)?;
                 if !preview_url.is_empty() {
+                    let url = browser::normalize(preview_url)?;
+                    if !browser::is_local(&url) {
+                        core.allow_site(ctx, &url)?;
+                    }
                     self.ui.emit(UiEvent::UiAction { workspace_id: workspace_id.into(), action: "openPreview".into(), payload: preview_url.into() });
                 }
                 self.ui.emit(UiEvent::UiAction {
@@ -492,11 +532,26 @@ impl Core {
             remote: Default::default(),
             tickets: Default::default(),
             seen: Default::default(),
+            browser: Default::default(),
+            grants: Default::default(),
+            agent_terminals: Default::default(),
+            commands: Default::default(),
             mcp_url,
             hub: hub.clone(),
         });
         let _ = hub.core.set(Arc::downgrade(&core));
-        bus.start(hub);
+        bus.start(hub.clone());
+        core.browser.set_listener(Box::new(move |id, state| {
+            hub.ui.emit(UiEvent::Browser { workspace_id: id.into(), state: state.clone() });
+        }));
+        let weak = Arc::downgrade(&core);
+        std::thread::Builder::new().name("browser-rest".into()).spawn(move || {
+            while let Some(core) = weak.upgrade() {
+                core.browser.rest_idle();
+                drop(core);
+                std::thread::sleep(Duration::from_secs(15));
+            }
+        })?;
         Ok(core)
     }
 
@@ -660,7 +715,14 @@ impl Core {
         let mut env: Vec<(String, String)> =
             vec![("TERM".into(), "xterm-256color".into()), ("COLORTERM".into(), "truecolor".into())];
         let (cmd, env_remove, rules) = if rec.agent_id == launch::TERMINAL {
-            (launch::terminal(&rec.shell, &cwd)?, vec![], StatusRules::default())
+            let cmd = match self.commands.lock().unwrap().remove(&rec.id) {
+                Some((shell, command)) => {
+                    env.push((launch::ENV_COMMAND.into(), command));
+                    launch::terminal_command(&shell)?
+                }
+                None => launch::terminal(&rec.shell, &cwd)?,
+            };
+            (cmd, vec![], StatusRules::default())
         } else {
             let def = self.require_agent(&rec.agent_id)?;
             let mut args = self.agent_args(&def, &rec, mode, &cwd, &mut env, None)?;
@@ -868,6 +930,8 @@ impl Core {
     pub fn remove_session(&self, id: &str) -> Result<()> {
         self.stop_and_wait(id);
         self.seen.lock().unwrap().retain(|(session, _), _| session != id);
+        self.grants.lock().unwrap().retain(|(session, _)| session != id);
+        self.agent_terminals.lock().unwrap().remove(id);
         self.chats.forget(id);
         self.db.remove_session(id)
     }
@@ -877,7 +941,9 @@ impl Core {
             self.kill(&s.id);
             self.bus.unregister(&s.id);
         }
-        self.db.remove_workspace(id)
+        self.db.remove_workspace(id)?;
+        // O login feito no navegador era deste projeto.
+        self.browser.forget(id, &self.data_dir)
     }
 
     /// Texto digitado pelo usuário no terminal.
@@ -985,6 +1051,139 @@ impl Core {
     }
 }
 
+/// Como `launch::terminal_command` avisa que o comando acabou.
+fn finished(text: &str) -> Option<&str> {
+    text.rsplit_once("[fim do comando, código ")?.1.split(']').next()
+}
+
+impl Core {
+    /// Pergunta uma vez por agente; a resposta vale até a sessão dele ser fechada.
+    fn grant(&self, ctx: &ToolContext, subject: &str, action: &str, detail: &str) -> Result<()> {
+        let key = (ctx.session_id.to_string(), subject.to_string());
+        if self.grants.lock().unwrap().contains(&key) {
+            return Ok(());
+        }
+        (ctx.confirm)(action, detail)?;
+        self.grants.lock().unwrap().insert(key);
+        Ok(())
+    }
+
+    fn allow_site(&self, ctx: &ToolContext, site: &str) -> Result<()> {
+        self.grant(
+            ctx,
+            &format!("site:{site}"),
+            &format!("usar o navegador em {site}"),
+            "Ele poderá ler e clicar nesse site com o login que você tiver feito no navegador do TurboCode. Vale até a sessão deste agente ser fechada.",
+        )
+    }
+
+    fn terminal_named(&self, workspace_id: &str, name: &str) -> Result<SessionRecord> {
+        let all = self.db.sessions(workspace_id)?;
+        let mut terminals = all.into_iter().filter(|s| s.agent_id == launch::TERMINAL);
+        terminals.find(|s| s.title.eq_ignore_ascii_case(name.trim())).ok_or_else(|| anyhow!("não há terminal chamado \"{name}\""))
+    }
+
+    fn terminal_text(&self, id: &str, lines: usize) -> String {
+        let Some(text) = self.ptys.history_text(id, lines) else { return "Este terminal está encerrado.".into() };
+        let state = finished(&text).map_or("em execução".into(), |code| format!("terminou com código {code}"));
+        format!("Situação: {state}\n\n{text}")
+    }
+
+    fn terminal_tool(&self, ctx: &ToolContext, name: &str, args: &serde_json::Value) -> Result<String> {
+        let s = |k: &str| args[k].as_str().unwrap_or_default();
+        // As CLIs pedem permissão para o terminal delas; este não pode ser um atalho por fora.
+        self.grant(
+            ctx,
+            "terminal",
+            "usar os terminais deste projeto",
+            "Ele poderá rodar comandos no seu computador, à sua vista, no painel de baixo. Vale até a sessão deste agente ser fechada. Comandos que parecem destrutivos continuam pedindo permissão um a um.",
+        )?;
+        let check = |command: &str| {
+            if bus::destructive().is_match(command) { (ctx.confirm)("rodar um comando que parece destrutivo", command) } else { Ok(()) }
+        };
+        if name == "terminal_run" {
+            let command = s("command").trim();
+            ensure!(!command.is_empty(), "command é obrigatório");
+            check(command)?;
+            let title = if s("name").trim().is_empty() { format!("Terminal de {}", ctx.sender) } else { s("name").trim().into() };
+            let mine = |r: &SessionRecord| self.agent_terminals.lock().unwrap().contains(&r.id);
+            let (rec, new) = match self.terminal_named(ctx.workspace_id, &title).ok().filter(mine) {
+                Some(rec) => (rec, false),
+                None => {
+                    let new = NewSession {
+                        workspace_id: ctx.workspace_id.into(),
+                        agent_id: launch::TERMINAL.into(),
+                        profile_id: None,
+                        shell: None,
+                        native_id: None,
+                        title: Some(title),
+                        chat: None,
+                    };
+                    (self.create_session(new)?.record, true)
+                }
+            };
+            self.stop_and_wait(&rec.id);
+            self.commands.lock().unwrap().insert(rec.id.clone(), (s("shell").into(), command.into()));
+            if let Err(e) = self.start_session(&rec.id, StartMode::New, 120, 30) {
+                self.commands.lock().unwrap().remove(&rec.id);
+                if new {
+                    let _ = self.remove_session(&rec.id);
+                }
+                return Err(e);
+            }
+            self.agent_terminals.lock().unwrap().insert(rec.id.clone());
+            if new {
+                self.emit(UiEvent::SessionCreated { session: self.info(rec.clone()), open_in_grid: false });
+            }
+            self.emit(UiEvent::UiAction { workspace_id: rec.workspace_id.clone(), action: "terminal".into(), payload: rec.id.clone() });
+            let end = std::time::Instant::now() + Duration::from_secs(args["wait_seconds"].as_u64().unwrap_or(10).min(45));
+            while std::time::Instant::now() < end && self.is_running(&rec.id) {
+                if self.ptys.history_text(&rec.id, 50).is_some_and(|t| finished(&t).is_some()) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            return Ok(format!("Terminal \"{}\". {}", rec.title, self.terminal_text(&rec.id, 80)));
+        }
+        let rec = self.terminal_named(ctx.workspace_id, s("name"))?;
+        if name == "terminal_read" {
+            return Ok(self.terminal_text(&rec.id, args["lines"].as_u64().unwrap_or(80).clamp(1, 1000) as usize));
+        }
+        let mine = self.agent_terminals.lock().unwrap().contains(&rec.id);
+        ensure!(mine, "\"{}\" é um terminal do usuário; use um aberto por terminal_run", rec.title);
+        match name {
+            "terminal_write" if s("text") == "^C" => self.ptys.write(&rec.id, b"\x03")?,
+            "terminal_write" => {
+                check(s("text"))?;
+                let text: String = s("text").chars().filter(|c| !c.is_control()).collect();
+                self.ptys.write(&rec.id, format!("{text}\r").as_bytes())?;
+            }
+            "terminal_stop" => {
+                self.stop_and_wait(&rec.id);
+                return Ok(format!("Terminal \"{}\" encerrado.", rec.title));
+            }
+            other => bail!("ferramenta desconhecida: {other}"),
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        Ok(self.terminal_text(&rec.id, 40))
+    }
+
+    /// Os últimos comandos que os agentes de chat rodaram por conta própria neste projeto.
+    pub fn agent_commands(&self, workspace_id: &str) -> Result<Vec<AgentCommand>> {
+        let mut out = vec![];
+        for s in self.db.sessions(workspace_id)?.into_iter().filter(|s| s.chat) {
+            let all = self.chats.commands(&s.id);
+            let recent = all.len().saturating_sub(30);
+            out.extend(all.into_iter().skip(recent).map(|(id, t)| {
+                let chars = t.output.chars().count();
+                let tail: String = t.output.chars().skip(chars.saturating_sub(8000)).collect();
+                AgentCommand { id: format!("{}:{id}", s.id), agent: s.title.clone(), command: if t.title.is_empty() { t.name } else { t.title }, status: t.status, output: tail }
+            }));
+        }
+        Ok(out)
+    }
+}
+
 fn seen_key(session_id: &str, path: &str) -> (String, String) {
     (session_id.into(), path.replace('\\', "/").trim_start_matches("./").to_lowercase())
 }
@@ -1004,6 +1203,63 @@ mod tests {
     struct Silent;
     impl Ui for Silent {
         fn emit(&self, _: UiEvent) {}
+    }
+
+    /// Responde às confirmações como o usuário e guarda o que foi perguntado.
+    #[derive(Default)]
+    struct User {
+        core: OnceLock<std::sync::Weak<Core>>,
+        allow: std::sync::atomic::AtomicBool,
+        asked: Mutex<Vec<String>>,
+    }
+    impl Ui for User {
+        fn emit(&self, e: UiEvent) {
+            let UiEvent::BusConfirm { request } = e else { return };
+            self.asked.lock().unwrap().push(request.action.unwrap_or_default());
+            let core = self.core.get().unwrap().upgrade().unwrap();
+            let allow = self.allow.load(std::sync::atomic::Ordering::Relaxed);
+            std::thread::spawn(move || core.bus.resolve_confirm(request.message_id, allow));
+        }
+    }
+
+    #[test]
+    fn terminal_dos_agentes() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = Arc::new(User::default());
+        let core = Core::start(dir.path().join("dados"), user.clone()).unwrap();
+        let _ = user.core.set(Arc::downgrade(&core));
+        let path = dir.path().join("w");
+        std::fs::create_dir(&path).unwrap();
+        let path = path.display().to_string();
+        core.db.add_workspace(&workspace::Workspace { id: "w".into(), path, name: "w".into(), ui_state: "{}".into() }).unwrap();
+        let a = core.bus.register("a", "w");
+        let call = |name: &str, args: serde_json::Value| core.bus.call_ade(&a, name, &args);
+        let asked = || std::mem::take(&mut *user.asked.lock().unwrap());
+
+        assert!(call("terminal_run", json!({"command": "echo nao"})).unwrap_err().to_string().contains("recusou"));
+        assert!(core.db.sessions("w").unwrap().is_empty());
+        user.allow.store(true, std::sync::atomic::Ordering::Relaxed);
+        asked();
+
+        let run = |command: &str, shell: &str| {
+            call("terminal_run", json!({"command": command, "shell": shell, "name": "t", "wait_seconds": 40})).unwrap()
+        };
+        let out = run("echo \"ação 'ok'\"; 1..60 | % { \"linha $_\" }; cmd /c exit 3", "powershell");
+        assert!(out.contains("código 3") && out.contains("ação 'ok'") && out.contains("linha 1\n") && out.contains("linha 60"), "{out}");
+        assert_eq!(asked().len(), 1, "pergunta só uma vez por agente");
+        let out = run("echo \"dois\" && false", "bash");
+        assert!(out.contains("código 1") && out.contains("dois") && !out.contains("linha 60"), "{out}");
+        assert_eq!(core.db.sessions("w").unwrap().len(), 1, "o mesmo nome reaproveita o terminal");
+        assert!(asked().is_empty());
+
+        // Destrutivo pergunta sempre, mesmo já permitido.
+        user.allow.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(call("terminal_run", json!({"command": "rm -rf /tmp/x", "name": "t"})).is_err());
+        assert_eq!(asked().len(), 1);
+        assert!(call("terminal_write", json!({"name": "t", "text": "echo $((40+2))"})).unwrap().contains("42"));
+        assert!(call("terminal_stop", json!({"name": "t"})).is_ok());
+        assert!(call("terminal_read", json!({"name": "outro"})).is_err());
+        core.shutdown();
     }
 
     #[test]

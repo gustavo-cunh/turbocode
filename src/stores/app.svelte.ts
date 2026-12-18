@@ -6,7 +6,7 @@ import { api, project } from './api'
 import { openChats } from './chat.svelte'
 import { gh } from './github.svelte'
 import type {
-  AgentDef, BusEntry, Change, CliUpdate, Conversation, Detection, FileEntry, GitChange, GitDiff, HistoryMessage, Profile, ProjectState,
+  AgentDef, BrowserState, BusEntry, Change, CliUpdate, Conversation, Detection, FileEntry, GitChange, GitDiff, HistoryMessage, Profile, ProjectState,
   SessionInfo, ShellInfo, StartMode, Status, UiEvent, Workspace,
 } from './types'
 import { ask, attempt, confirm, toast } from './ui.svelte'
@@ -18,7 +18,7 @@ export const SYSTEM_PROFILE: Omit<Profile, 'agentId'> = {
 
 export type View = 'agents' | 'files' | 'search' | 'git' | 'history' | 'prompts' | 'costs' | 'memory' | 'skills'
 export type Pane = { kind: 'session'; id: string } | { kind: 'editor' } | { kind: 'preview'; url: string }
-export type BottomTab = 'terminal' | 'bus' | 'processes'
+export type BottomTab = 'terminal' | 'bus' | 'processes' | 'commands'
 
 /** Uma aba do editor: arquivo, comparação do git ou transcrição de conversa. */
 export interface Doc {
@@ -72,6 +72,12 @@ export class Project {
     open: true, sessionId: null, mode: 'list',
   })
   bus = $state<BusEntry[]>([])
+  /** O navegador embutido; nulo enquanto está fechado. */
+  browser = $state<BrowserState | null>(null)
+  /** Terminal que um agente abriu: aparece sem tirar o foco de onde o usuário digita. */
+  quiet = $state('')
+  /** O painel de comandos dos agentes já se abriu sozinho uma vez. */
+  commandsShown = false
   commitMessage = $state('')
   git = $state<ProjectState | null>(null)
   gitError = $state('')
@@ -117,6 +123,7 @@ export class Project {
     }
     this.sessions = (await attempt(api.sessions(this.ws.id))) ?? []
     this.bus = (await attempt(api.busLog(this.ws.id))) ?? []
+    this.browser = (await attempt(api.browser.state(this.ws.id))) ?? null
     this.view = saved.view && saved.view !== 'agents' ? saved.view : 'files'
     if (saved.bottom) this.bottom = saved.bottom
     if (saved.aiDock) {
@@ -235,8 +242,28 @@ export class Project {
   openAgent(id: string) {
     this.aiDock = { open: true, sessionId: id, mode: 'session' }
   }
-  openPreview(url = 'http://localhost:5173') {
-    this.show({ kind: 'preview', url }, this.panes.length > 0)
+  /** Mostra o navegador; com endereço, também vai até ele. */
+  openPreview(url = '') {
+    const before = this.panes.find((p) => p.kind === 'preview')
+    this.show({ kind: 'preview', url: url || (before?.url ?? '') }, this.panes.length > 0)
+    if (url) void attempt(api.browser.open(this.ws.id, url))
+  }
+  onBrowser(state: BrowserState) {
+    this.browser = state
+    const pane = this.panes.find((p) => p.kind === 'preview')
+    if (pane && state.url.startsWith('http')) pane.url = state.url
+  }
+  /** Um agente rodou um comando num terminal visível. */
+  showTerminal(id: string) {
+    this.runs[id] = (this.runs[id] ?? 0) + 1
+    this.quiet = id
+    this.bottom = { open: true, tab: 'terminal', terminal: id }
+  }
+  /** Na primeira vez que um agente roda algo por conta própria, mostra onde acompanhar. */
+  showCommands() {
+    if (this.commandsShown) return
+    this.commandsShown = true
+    if (!this.bottom.open) this.bottom = { ...this.bottom, open: true, tab: 'commands' }
   }
   async sendPromptToActive(text: string): Promise<boolean> {
     const dockSession = this.aiDock.open && this.aiDock.sessionId ? this.session(this.aiDock.sessionId) : undefined
@@ -254,6 +281,10 @@ export class Project {
     return true
   }
   closePane(i: number) {
+    if (this.panes[i]?.kind === 'preview') {
+      this.browser = null
+      void api.browser.close(this.ws.id).catch(() => {})
+    }
     this.panes.splice(i, 1)
     if (this.focused >= i) this.focused = Math.max(0, this.focused - 1)
   }
@@ -546,6 +577,8 @@ class App {
     for (const err of catalog.errors) toast(`Arquivo de agente ignorado. ${err}`, true)
     this.profiles = profiles
     this.projects = list.map((w) => new Project(w))
+    // Se a interface recarregou, uma página pode ter ficado onde estava; o painel a põe no lugar de novo.
+    for (const w of list) await api.browser.place(w.id, null, 1).catch(() => {})
     await Promise.all([this.loadActive(), gh.load()])
     this.ready = true
     if (list.length) await this.activate(list.some((w) => w.id === last) ? last! : list[0].id)
@@ -600,6 +633,11 @@ class App {
       }
     } else if (e.type === 'chat') {
       openChats.get(e.id)?.push(e.rev, e.patch)
+      if (e.patch.op === 'item' && e.patch.item.tool?.kind === 'execute' && e.patch.item.tool.status === 'running') {
+        this.projects.find((p) => p.session(e.id))?.showCommands()
+      }
+    } else if (e.type === 'browser') {
+      this.projects.find((p) => p.ws.id === e.workspaceId)?.onBrowser(e.state)
     } else if (e.type === 'clone') {
       gh.progress(e.id, e.percent)
     } else if (e.type === 'busLog') {
@@ -608,6 +646,8 @@ class App {
       const p = this.projects.find((x) => x.ws.id === e.session.workspaceId)
       if (p && !p.sessions.some((s) => s.id === e.session.id)) {
         p.sessions.push(e.session)
+        // Terminal aberto por um agente: a ação "terminal", logo em seguida, o mostra.
+        if (e.session.agentId === TERMINAL) return
         if (e.openInGrid) {
           p.show({ kind: 'session', id: e.session.id }, true)
         } else {
@@ -624,7 +664,9 @@ class App {
       if (e.action === 'focusWorkspace' && e.payload) {
         void this.activate(e.payload)
       } else if (e.action === 'openPreview' && p) {
-        p.openPreview(e.payload || 'http://localhost:5173')
+        p.openPreview(e.payload)
+      } else if (e.action === 'terminal' && p) {
+        p.showTerminal(e.payload)
       } else if (e.action === 'openFile' && p) {
         try {
           const parsed = JSON.parse(e.payload) as { path: string; line?: number }

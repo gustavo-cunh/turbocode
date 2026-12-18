@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use crate::agents::CREATE_NO_WINDOW;
 use crate::pty::{Job, Status};
 use crate::workspace::history::HistoryMessage;
-use model::{Answer, ChatItem, ChatPatch, ChatState, Cx, UsageDelta};
+use model::{Answer, ChatItem, ChatPatch, ChatState, Cx, ToolCall, UsageDelta};
 
 pub const PROTOCOLS: &[&str] = &["claude", "codex", "acp"];
 
@@ -279,6 +279,18 @@ impl ChatManager {
 
     pub fn status(&self, id: &str) -> Option<Status> {
         self.get(id).ok().map(|s| s.inner.lock().unwrap().status)
+    }
+
+    /// Os comandos de terminal que o agente rodou por conta própria nesta conversa, do mais antigo ao mais novo.
+    pub fn commands(&self, id: &str) -> Vec<(String, ToolCall)> {
+        let pick = |s: &ChatState| {
+            let runs = s.items.iter().filter_map(|i| Some((i.id.clone(), i.tool.as_ref().filter(|t| t.kind == "execute")?.clone())));
+            runs.collect()
+        };
+        match self.get(id) {
+            Ok(s) => pick(&s.inner.lock().unwrap().cx.state),
+            Err(_) => self.ended.lock().unwrap().get(id).map(pick).unwrap_or_default(),
+        }
     }
 
     pub fn is_running(&self, id: &str) -> bool {

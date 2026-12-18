@@ -50,6 +50,31 @@ pub fn terminal(shell: &str, cwd: &str) -> Result<CommandLine> {
     })
 }
 
+/// Por onde o comando de um agente chega ao terminal: evita qualquer problema de aspas.
+pub const ENV_COMMAND: &str = "TURBOCODE_COMMAND";
+
+/// Um terminal que roda o comando de `ENV_COMMAND`, diz como ele acabou e continua aberto para o usuário.
+pub fn terminal_command(shell: &str) -> Result<CommandLine> {
+    Ok(match shell {
+        "bash" => {
+            let script = format!(
+                "c=${ENV_COMMAND}; unset {ENV_COMMAND}; printf '\\033[36m> %s\\033[0m\\n' \"$c\"; eval \"$c\"; \
+                 printf '\\n\\033[90m[fim do comando, código %s]\\033[0m\\n' \"$?\"; exec bash -i"
+            );
+            line(bash_path()?, &["--login", "-c", &script])
+        }
+        _ => {
+            let script = format!(
+                "{PS_UTF8} $c = $env:{ENV_COMMAND}; $env:{ENV_COMMAND} = $null; Write-Host ('> ' + $c) -ForegroundColor Cyan; \
+                 $global:LASTEXITCODE = 0; try {{ Invoke-Expression $c }} \
+                 catch {{ Write-Host $_ -ForegroundColor Red; $global:LASTEXITCODE = 1 }}; \
+                 Write-Host ([char]10 + '[fim do comando, código ' + $LASTEXITCODE + ']') -ForegroundColor DarkGray"
+            );
+            line("powershell.exe", &["-NoLogo", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        }
+    })
+}
+
 pub fn agent(shell: &str, command: &str, args: &[String], cwd: &str) -> Result<CommandLine> {
     if shell == "wsl" {
         require_wsl()?;

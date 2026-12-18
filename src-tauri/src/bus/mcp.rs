@@ -14,13 +14,17 @@ pub const ENV_URL: &str = "EPM_BUS_URL";
 pub const ENV_TOKEN: &str = "EPM_BUS_TOKEN";
 const PROTOCOL: &str = "2025-06-18";
 pub const CREDENTIAL_PATH: &str = "/git-credential";
+/// Resultado que é uma imagem, e não texto.
+pub const JPEG: &str = "data:image/jpeg;base64,";
 const MAX_BODY: u64 = 1024 * 1024;
 
 const INSTRUCTIONS: &str = "Permite orquestrar e conversar com outros agentes de código no mesmo projeto do \
 TurboCode. Use list_agents para ver quem está rodando, list_available_agents para ver quais CLIs estão \
 instaladas, spawn_agent para disparar um novo agente (opcionalmente já com uma tarefa), send_to_agent para \
 delegar tarefas, wait_for_reply para aguardar resultado e stop_agent para encerrar um subagente. Ao receber \
-uma mensagem de outro agente, faça o que foi pedido e responda com reply.";
+uma mensagem de outro agente, faça o que foi pedido e responda com reply. Para testar um app, use o navegador do \
+TurboCode: browser_open, browser_snapshot, browser_click, browser_type e browser_logs. Para servidores, builds, \
+testes e comandos demorados, use terminal_run em vez do seu terminal: assim o usuário acompanha a saída.";
 
 /// Responde ao helper do git: bilhete -> credencial no formato do git, se ainda valer.
 pub type Credentials = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -98,11 +102,15 @@ fn dispatch(msg: &Value, call: impl Fn(&str, &Value) -> Result<String>) -> Optio
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
         "tools/call" => {
-            let (text, is_error) = match call(params["name"].as_str().unwrap_or_default(), &params["arguments"]) {
+            let (text, is_error): (String, bool) = match call(params["name"].as_str().unwrap_or_default(), &params["arguments"]) {
                 Ok(t) => (t, false),
                 Err(e) => (format!("{e:#}"), true),
             };
-            json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+            let content = match text.strip_prefix(JPEG) {
+                Some(data) => json!({"type": "image", "data": data, "mimeType": "image/jpeg"}),
+                None => json!({"type": "text", "text": text}),
+            };
+            json!({"content": [content], "isError": is_error})
         }
         other => {
             let error = json!({"code": -32601, "message": format!("método não suportado: {other}")});
@@ -121,6 +129,8 @@ fn tools() -> Value {
             "annotations": {"readOnlyHint": read_only, "openWorldHint": false},
         })
     };
+    let devices = json!({"type": "string", "enum": ["celular", "celular-pequeno", "tablet", "notebook", "desktop", "painel"]});
+    let item = json!({"type": "integer", "description": "Número do item em browser_snapshot"});
     json!([
         tool("list_agents", "Lista os outros agentes em execução neste projeto, com nome e status.", json!({}), &[], true),
         tool(
@@ -207,8 +217,24 @@ fn tools() -> Value {
         tool("get_skill", "Obtém as instruções completas de uma skill instalada pelo id ou nome.", json!({"name": {"type": "string"}}), &["name"], true),
         tool("list_prompts", "Lista os prompts salvos na biblioteca do projeto.", json!({}), &[], true),
         tool("open_file_in_editor", "Abre um arquivo no editor Monaco do TurboCode (opcionalmente numa linha).", json!({"path": {"type": "string"}, "line": {"type": "integer"}}), &["path"], false),
-        tool("open_preview", "Abre uma URL (ex: http://localhost:5173) no Preview/Browser Integrado ao lado dos agentes.", json!({"url": {"type": "string"}}), &["url"], false),
-        tool("open_browser", "Abre uma URL no painel de navegador embutido LIVE ao lado dos panes dos agentes.", json!({"url": {"type": "string"}}), &["url"], false),
+        tool("browser_open", "Abre uma página no navegador embutido do TurboCode, à vista do usuário, e espera carregar. É um navegador de verdade, com login e cookies próprios do projeto. Servidores deste computador abrem direto; outros sites pedem a permissão do usuário. Comece por aqui para testar um app.", json!({"url": {"type": "string", "description": "Ex: http://localhost:5173"}, "device": devices}), &["url"], false),
+        tool("browser_snapshot", "Lê a página aberta: textos e itens que dá para usar, cada um com um número [ref]. Peça de novo depois de a página mudar.", json!({}), &[], true),
+        tool("browser_click", "Clica (ou toca, no celular) num item.", json!({"ref": item, "double": {"type": "boolean"}}), &["ref"], false),
+        tool("browser_type", "Preenche um campo, ou escolhe uma opção de uma lista. Datas em AAAA-MM-DD.", json!({"ref": item, "text": {"type": "string"}, "clear": {"type": "boolean", "description": "Apaga o que estava lá; padrão true"}, "submit": {"type": "boolean", "description": "Aperta Enter no fim"}}), &["ref", "text"], false),
+        tool("browser_key", "Aperta uma tecla ou atalho na página: Enter, Escape, Tab, ArrowDown, Control+A…", json!({"key": {"type": "string"}}), &["key"], false),
+        tool("browser_scroll", "Rola a página em pixels (negativo sobe) ou até um item.", json!({"pixels": {"type": "integer"}, "ref": item}), &[], false),
+        tool("browser_go", "Volta, avança ou recarrega.", json!({"to": {"type": "string", "enum": ["back", "forward", "reload"]}}), &["to"], false),
+        tool("browser_device", "Muda o tamanho da tela e o tipo de aparelho, para testar celular, tablet e computador.", json!({"device": devices, "width": {"type": "integer"}, "height": {"type": "integer"}}), &[], false),
+        tool("browser_logs", "Console, erros de JavaScript e pedidos de rede da página.", json!({"kind": {"type": "string", "enum": ["all", "errors", "console", "network"]}, "clear": {"type": "boolean"}}), &[], true),
+        tool("browser_screenshot", "Imagem da página, para conferir o visual. Para ler ou clicar, prefira browser_snapshot.", json!({"full": {"type": "boolean", "description": "A página inteira, e não só a parte visível"}}), &[], true),
+        tool("browser_wait", "Espera um texto aparecer, ou só um tempo.", json!({"text": {"type": "string"}, "seconds": {"type": "integer", "description": "Padrão 10, máximo 45"}}), &[], true),
+        tool("browser_upload", "Escolhe um arquivo do projeto num campo de arquivo.", json!({"ref": item, "path": {"type": "string"}}), &["ref", "path"], false),
+        tool("browser_dialog", "Responde a um aviso (alert, confirm, prompt) aberto pela página.", json!({"accept": {"type": "boolean"}, "text": {"type": "string"}}), &["accept"], false),
+        tool("browser_eval", "Executa JavaScript na página e devolve o resultado.", json!({"code": {"type": "string"}}), &["code"], false),
+        tool("terminal_run", "Roda um comando num terminal visível no TurboCode: o usuário acompanha a saída ao vivo. Prefira-o para servidores, builds, testes e tudo que demore; o terminal continua aberto. O mesmo nome reaproveita o terminal e encerra o que rodava nele.", json!({"command": {"type": "string"}, "name": {"type": "string", "description": "Nome da aba, ex: servidor, testes"}, "shell": {"type": "string", "enum": ["powershell", "bash"], "description": "Padrão powershell, que não aceita &&; bash é o do Git"}, "wait_seconds": {"type": "integer", "description": "Quanto esperar pelo fim antes de devolver a saída; padrão 10, máximo 45"}}), &["command"], false),
+        tool("terminal_read", "Lê a saída de um terminal do projeto.", json!({"name": {"type": "string"}, "lines": {"type": "integer", "description": "Padrão 80"}}), &["name"], true),
+        tool("terminal_write", "Digita num terminal aberto por terminal_run e aperta Enter. Para interromper, envie ^C.", json!({"name": {"type": "string"}, "text": {"type": "string"}}), &["name", "text"], false),
+        tool("terminal_stop", "Encerra um terminal aberto por terminal_run, com tudo o que roda nele.", json!({"name": {"type": "string"}}), &["name"], false),
         tool(
             "squad_spawn",
             "Dispara vários agentes em paralelo, lado a lado na tela. Até 8 ao mesmo tempo no projeto; eles não podem abrir outros. Cada um responde com reply; use wait_for_reply para acompanhar.",
@@ -318,10 +344,9 @@ fn call(bus: &Bus, token: &str, name: &str, args: &Value) -> Result<String> {
         | "get_skill"
         | "list_prompts"
         | "open_file_in_editor"
-        | "open_preview"
-        | "open_browser"
         | "handoff_submit"
         | "notify_user" => bus.call_ade(token, name, args),
+        n if n.starts_with("browser_") || n.starts_with("terminal_") => bus.call_ade(token, n, args),
         other => Err(anyhow!("ferramenta desconhecida: {other}")),
     }
 }

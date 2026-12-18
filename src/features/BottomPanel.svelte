@@ -4,6 +4,7 @@
   import Icon from '../ui/Icon.svelte'
   import TerminalView from './TerminalView.svelte'
   import BusPanel from './BusPanel.svelte'
+  import CommandsPanel from './CommandsPanel.svelte'
   import ProcessesPanel from './ProcessesPanel.svelte'
 
   let { p }: { p: Project } = $props()
@@ -18,9 +19,10 @@
 <div class="bar">
   <button class="tab" class:on={p.bottom.tab === 'bus'} onclick={() => (p.bottom.tab = 'bus')}>Conversas entre agentes</button>
   <button class="tab" class:on={p.bottom.tab === 'processes'} onclick={() => (p.bottom.tab = 'processes')}>Servidores locais</button>
+  <button class="tab" class:on={p.bottom.tab === 'commands'} onclick={() => (p.bottom.tab = 'commands')}>Comandos dos agentes</button>
   {#each p.terminals as t (t.id)}
     <span class="tab" class:on={p.bottom.tab === 'terminal' && current?.id === t.id}>
-      <button onclick={() => (p.bottom = { open: true, tab: 'terminal', terminal: t.id })}>{t.title} <span class="muted">{t.shell}</span></button>
+      <button onclick={() => { p.quiet = ''; p.bottom = { open: true, tab: 'terminal', terminal: t.id } }}>{t.title} <span class="muted">{t.shell}</span></button>
       <button class="ib" aria-label="Fechar {t.title}" onclick={() => p.remove(t.id)}><Icon name="close" size={12} /></button>
     </span>
   {/each}
@@ -33,9 +35,11 @@
   <BusPanel {p} />
 {:else if p.bottom.tab === 'processes'}
   <ProcessesPanel {p} />
+{:else if p.bottom.tab === 'commands'}
+  <CommandsPanel {p} />
 {:else if current}
   {#key `${current.id}:${p.runs[current.id] ?? 0}`}
-    <TerminalView {p} s={current} focused />
+    <TerminalView {p} s={current} focused={p.quiet !== current.id} />
   {/key}
 {:else}
   <p class="empty">Nenhum terminal aberto.</p>

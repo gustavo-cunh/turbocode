@@ -171,7 +171,7 @@ pub struct Bus {
     host: OnceLock<Arc<dyn Host>>,
 }
 
-fn destructive() -> &'static Regex {
+pub(crate) fn destructive() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(

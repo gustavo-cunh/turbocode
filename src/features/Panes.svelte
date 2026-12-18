@@ -40,7 +40,7 @@
         {#if pane.kind === 'editor'}
           <EditorPane {p} onclose={() => p.closePane(i)} />
         {:else if pane.kind === 'preview'}
-          <PreviewPane {p} url={pane.url} onurl={(url) => (p.panes[i] = { kind: 'preview', url })} onclose={() => p.closePane(i)} />
+          <PreviewPane {p} url={pane.url} onclose={() => p.closePane(i)} />
         {:else}
           {@const s = p.session(pane.id)}
           {#if s}
