@@ -21,6 +21,9 @@
 </script>
 
 <header data-tauri-drag-region>
+  <button class="brand" title="TurboCode" aria-label="TurboCode — Início" onclick={() => (app.home = true)}>
+    <img src="/logo.png" alt="TurboCode" width="20" height="20" />
+  </button>
   <div class="tabs" role="tablist">
     {#each app.projects as p, i (p.ws.id)}
       <div class="tab" class:active={p === app.current} class:over={over === i && dragging !== i} role="presentation"
@@ -74,7 +77,13 @@
     background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
-  .tabs { display: flex; align-items: flex-end; min-width: 0; padding-left: 8px; gap: 3px; }
+  .tabs { display: flex; align-items: flex-end; min-width: 0; padding-left: 4px; gap: 3px; }
+  .brand {
+    width: 38px; height: 100%; flex: none; display: grid; place-items: center;
+    padding-left: 4px; opacity: 0.92; transition: opacity 140ms ease, transform 120ms ease;
+  }
+  .brand:hover { opacity: 1; }
+  .brand img { border-radius: 5px; display: block; }
   .tab {
     display: flex;
     align-items: center;
